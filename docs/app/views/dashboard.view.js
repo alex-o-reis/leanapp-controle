@@ -37,7 +37,7 @@ class DashboardView extends View
                 )
             );
 
-        this.renderHtml(html, '.conteudo-interno');
+        jQuery('.conteudo-interno').html(html);
         this.bindEvents();
         await this.loadData();
     }
@@ -61,10 +61,10 @@ class DashboardView extends View
             let obras = Array.isArray(data.obras) ? data.obras : [];
 
             let kpis =
-                UI.col('col-6 col-xl-3', r.kpiCard('Bases Ativas', String(resumo.bases_ativas || 0), 'bi-diagram-3', 'primary', (resumo.total_bases || 0) + ' cadastradas')) +
-                UI.col('col-6 col-xl-3', r.kpiCard('Obras Ativas', String(resumo.obras_ativas || 0), 'bi-building-check', 'success', (resumo.total_obras || 0) + ' no total')) +
-                UI.col('col-6 col-xl-3', r.kpiCard('Módulo', 'Controle de Obras', 'bi-sliders', 'navy', 'Kore + SQLite')) +
-                UI.col('col-6 col-xl-3', r.kpiCard('Branch de Trabalho', 'engenheiro', 'bi-git', 'warning', 'Pronto para evoluir'));
+                UI.col('col-6 col-xl-3', r.kpiCard({ label: 'Bases Ativas', value: String(resumo.bases_ativas || 0), icon: 'bi-diagram-3', tone: 'primary', subtitle: (resumo.total_bases || 0) + ' cadastradas' })) +
+                UI.col('col-6 col-xl-3', r.kpiCard({ label: 'Obras Ativas', value: String(resumo.obras_ativas || 0), icon: 'bi-building-check', tone: 'success', subtitle: (resumo.total_obras || 0) + ' no total' })) +
+                UI.col('col-6 col-xl-3', r.kpiCard({ label: 'Módulo', value: 'Controle de Obras', icon: 'bi-sliders', tone: 'navy', subtitle: 'Kore + SQLite' })) +
+                UI.col('col-6 col-xl-3', r.kpiCard({ label: 'Branch de Trabalho', value: 'engenheiro', icon: 'bi-git', tone: 'warning', subtitle: 'Pronto para evoluir' }));
 
             jQuery('#dash-kpis').html(kpis);
 
@@ -100,9 +100,10 @@ class DashboardView extends View
                 }).join('');
 
                 let tableHtml = UI.div('table-responsive',
-                    UI.table('table table-sm table-hover align-middle mb-0',
+                    UI.table(
                         UI.thead(UI.tr(UI.th('Base') + UI.th('Obra') + UI.th('Coordenador') + UI.th('Status'))) +
-                        UI.tbody(rows)
+                        UI.tbody(rows),
+                        'table table-sm table-hover align-middle mb-0'
                     )
                 );
                 jQuery('#dash-obras-container').html(tableHtml);
