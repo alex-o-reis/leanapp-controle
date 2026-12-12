@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "latest": "1.1.1",
+  "releases": [
+    {
+      "version": "1.1.1",
+      "tag": "v1.1.1",
+      "released_at": "2026-11-30",
+      "status": "active",
+      "min_php": "8.1.0",
+      "notes": "Corrige o executavel POSIX ./kore (caminho via dirname, quebra de linha LF e permissao executavel) e adiciona .gitattributes."
+    },
+    {
+      "version": "1.1.0",
+      "tag": "v1.1.0",
+      "released_at": "2026-11-27",
+      "status": "active",
+      "min_php": "8.1.0",
+      "notes": "Adiciona comando kore update, sistema de versionamento inteligente com bloqueio de versoes inseguras (releases.json) e protocolo de atualizacao segura."
+    },
+    {
+      "version": "1.0.0",
+      "tag": "v1.0.0",
+      "released_at": "2026-09-03",
+      "status": "active",
+      "min_php": "8.1.0",
+      "notes": "Lancamento inicial do Kore Framework."
+    }
+  ],
+  "blocked_versions": []
+}

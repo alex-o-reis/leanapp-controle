@@ -1,0 +1,61 @@
+<div class="leanapp-wrapper">
+    <!-- Menu Lateral LeanApp -->
+    <aside class="app-sidebar-leanapp" id="leanapp-sidebar" data-bs-theme="dark">
+        <div class="sidebar-brand">
+            <a href="#/dashboard" class="brand-link" title="LeanApp Controle">
+                <img src="templates/leanapp/img/leanapp_logo_fundo_escuro.svg" alt="LeanApp" class="brand-image" />
+            </a>
+        </div>
+
+        <div class="sidebar-subtitle">
+            <i class="bi bi-sliders me-1"></i> Controle de Obras
+        </div>
+
+        <nav class="flex-grow-1 overflow-auto">
+            <ul class="nav flex-column kore-menu-container">
+                <!-- Links inseridos dinamicamente pelo Router do Kore Framework -->
+            </ul>
+        </nav>
+
+        <div class="sidebar-footer">
+            <div class="d-flex align-items-center gap-2">
+                <span class="badge rounded-pill text-bg-success" style="width: 8px; height: 8px; padding: 0;"></span>
+                <span>SQLite Local · Kore Framework</span>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Área Principal -->
+    <div class="leanapp-main-wrapper">
+        <!-- Barra Superior -->
+        <header class="leanapp-topbar">
+            <div class="d-flex align-items-center gap-3">
+                <button class="btn btn-sm btn-outline-secondary d-lg-none" id="leanapp-toggle-sidebar" type="button" aria-label="Abrir menu">
+                    <i class="bi bi-list fs-5"></i>
+                </button>
+                <h4 class="mb-0 fs-5 fw-semibold page-title">Visão Geral</h4>
+            </div>
+
+            <div class="d-flex align-items-center gap-2 no-print">
+                <span class="badge leanapp-badge leanapp-badge-primary">LeanApp Controle</span>
+            </div>
+        </header>
+
+        <!-- Conteúdo Dinâmico das Views -->
+        <main class="leanapp-content">
+            <div class="conteudo-interno">
+                <!-- Views renderizadas exclusivamente via UI.* / LeanAppRenderer -->
+            </div>
+        </main>
+
+        <!-- Rodapé -->
+        <footer class="leanapp-footer d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <div>
+                <strong>LeanApp Controle</strong> · Desenvolvido por Kodey Sistemas
+            </div>
+            <div>
+                Kore Framework · Fuso horário America/Sao_Paulo (UTC-3)
+            </div>
+        </footer>
+    </div>
+</div>
