@@ -16,6 +16,7 @@ class ProducaoGradesView extends View
         super(params);
         this.grades = [];
         this.obras = [];
+        this.tiposEmpreendimento = [];
         this.gradeSelecionadaId = null;
         this.gradeDetalhes = null;
         this.abaAtiva = 'habitacao';
@@ -39,14 +40,80 @@ class ProducaoGradesView extends View
 
     getTiposEmpreendimento()
     {
+        if (Array.isArray(this.tiposEmpreendimento) && this.tiposEmpreendimento.length)
+        {
+            return this.tiposEmpreendimento.map(function(t)
+            {
+                return { value: t.nome, text: t.nome };
+            });
+        }
         return [
             { value: 'Torre Vertical', text: 'Torre Vertical' },
-            { value: 'Condomínio Horizontal', text: 'Condomínio Horizontal (Casas)' },
-            { value: 'Loteamento / Infra', text: 'Loteamento / Infraestrutura' },
+            { value: 'Condomínio Horizontal', text: 'Condomínio Horizontal' },
+            { value: 'Loteamento / Infra', text: 'Loteamento / Infra' },
             { value: 'Comercial / Misto', text: 'Comercial / Misto' },
             { value: 'Galpão / Industrial', text: 'Galpão / Industrial' },
             { value: 'Personalizado', text: 'Personalizado' }
         ];
+    }
+
+    /**
+     * Monta o controle de seleção de Tipo de Empreendimento com botão "+ Novo" inline
+     * para o usuário criar novos tipos sem sair do formulário.
+     */
+    buildTipoSelectComCriacao(selectId, inlineWrapId, inputId, btnCriarId)
+    {
+        let label = UI.element('label', { for: selectId, class: 'form-label fw-medium' }, 'Tipo de Empreendimento *');
+        let selectEl = UI.element('select', { id: selectId, name: selectId, class: 'form-select', required: true }, '');
+        let btnToggle = UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Novo', 'btn-outline-primary btn-toggle-novo-tipo', {
+            'data-target': '#' + inlineWrapId,
+            'data-input': '#' + inputId,
+            title: 'Criar novo tipo de empreendimento'
+        });
+
+        let inlineCreator = UI.div(
+            'input-group input-group-sm mt-2 d-none',
+            UI.element('input', {
+                type: 'text',
+                id: inputId,
+                class: 'form-control input-novo-tipo-inline',
+                placeholder: 'Ex.: Residencial Térreo + 3',
+                'data-btn': '#' + btnCriarId
+            }) +
+            UI.button(btnCriarId, UI.icon('bi-check2', 'me-1') + 'Criar', 'btn-success btn-sm btn-criar-tipo-inline', {
+                'data-input': '#' + inputId,
+                'data-select': '#' + selectId,
+                'data-wrap': '#' + inlineWrapId
+            }),
+            { id: inlineWrapId }
+        );
+
+        return UI.div('mb-3', label + UI.div('input-group', selectEl + btnToggle) + inlineCreator);
+    }
+
+    /**
+     * Atualiza as opções de todos os selects de Tipo de Empreendimento na tela.
+     */
+    popularSelectsTipos(valorGrade = null, valorCapturar = null)
+    {
+        let tipos = this.getTiposEmpreendimento();
+        let buildOpts = function(selectedVal)
+        {
+            return tipos.map(function(t)
+            {
+                let attrs = { value: t.value };
+                if (selectedVal && t.value === selectedVal)
+                {
+                    attrs.selected = 'selected';
+                }
+                return UI.element('option', attrs, AppApi.esc(t.text));
+            }).join('');
+        };
+
+        let curGrade = valorGrade !== null ? valorGrade : jQuery('#grade-tipo').val();
+        let curCap = valorCapturar !== null ? valorCapturar : jQuery('#capturar-tipo').val();
+        jQuery('#grade-tipo').html(buildOpts(curGrade));
+        jQuery('#capturar-tipo').html(buildOpts(curCap));
     }
 
     /**
@@ -58,6 +125,9 @@ class ProducaoGradesView extends View
         AppApi.setPageTitle('Cadastro de Grade', '#/producao/grades');
 
         let headerActions =
+            UI.button('btn-grade-gerenciar-tipos', UI.icon('bi-tags', 'me-1') + 'Tipos', 'btn-outline-secondary btn-sm', {
+                title: 'Cadastrar ou gerenciar Tipos de Empreendimento'
+            }) +
             UI.button('btn-grade-capturar-obra', UI.icon('bi-building-add', 'me-1') + 'Capturar de Obra', 'btn-outline-primary btn-sm', {
                 title: 'Criar uma nova Grade copiando a estrutura de uma obra já cadastrada'
             }) +
@@ -85,7 +155,7 @@ class ProducaoGradesView extends View
             UI.input('text', 'grade-nome', true, 'Nome da Grade (ex.: Torre 19 Pavimentos — Alvenaria)', '') +
             UI.div(
                 'row g-2',
-                UI.col(6, r.nativeSelect('grade-tipo', 'Tipo de Empreendimento', this.getTiposEmpreendimento(), true)) +
+                UI.col(6, this.buildTipoSelectComCriacao('grade-tipo', 'wrap-novo-tipo-grade', 'input-novo-tipo-grade', 'btn-criar-tipo-grade')) +
                 UI.col(6, UI.input('text', 'grade-blocos', false, 'Blocos Padrão (separados por vírgula)', 'BL 1'))
             ) +
             UI.textarea('Descrição / Especificidade do Empreendimento', 'grade-descricao', 3, '');
@@ -158,7 +228,7 @@ class ProducaoGradesView extends View
             UI.p('Copie toda a estrutura de Habitação, Infra, quantidades e blocos de uma obra existente para criar um novo modelo de Grade reutilizável.', 'small text-muted mb-3') +
             r.nativeSelect('capturar-obra-id', 'Obra de origem', [{ value: '', text: 'Selecione...' }], true) +
             UI.input('text', 'capturar-nome', true, 'Nome da Nova Grade', '') +
-            r.nativeSelect('capturar-tipo', 'Tipo de Empreendimento', this.getTiposEmpreendimento(), true) +
+            this.buildTipoSelectComCriacao('capturar-tipo', 'wrap-novo-tipo-capturar', 'input-novo-tipo-capturar', 'btn-criar-tipo-capturar') +
             UI.textarea('Descrição', 'capturar-desc', 2, '');
 
         let modalCapturarFooter =
@@ -194,8 +264,26 @@ class ProducaoGradesView extends View
 
         let modalImport = UI.modal('modal-grade-importar', 'Importar Planilha para Grade', modalImportBody, modalImportFooter, 'modal-xl');
 
+        // Modal 6: Gerenciar Tipos de Empreendimento
+        let modalTiposBody =
+            UI.p('Cadastre os tipos de empreendimento utilizados pela sua construtora (ex.: Residencial T+3, Torre 19 Pavimentos, MCMV Parede de Concreto).', 'small text-muted mb-2') +
+            UI.div(
+                'input-group input-group-sm mb-3',
+                UI.element('input', {
+                    type: 'text',
+                    id: 'modal-novo-tipo-nome',
+                    class: 'form-control',
+                    placeholder: 'Nome do novo tipo de empreendimento...'
+                }) +
+                UI.button('btn-modal-criar-tipo', UI.icon('bi-plus-lg', 'me-1') + 'Adicionar Tipo', 'btn-primary btn-sm')
+            ) +
+            UI.div('', '', { id: 'modal-tipos-lista' });
+
+        let modalTiposFooter = UI.button('btn-modal-tipos-fechar', 'Fechar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' });
+        let modalTipos = UI.modal('modal-tipos-empreendimento', 'Tipos de Empreendimento', modalTiposBody, modalTiposFooter);
+
         jQuery('.conteudo-interno').html(
-            header + kpiRow + workspace + modalGrade + modalItem + modalAplicar + modalCapturar + modalImport
+            header + kpiRow + workspace + modalGrade + modalItem + modalAplicar + modalCapturar + modalImport + modalTipos
         );
         this.bindEvents();
     }
@@ -224,6 +312,101 @@ class ProducaoGradesView extends View
         {
             self.filtroTipoGrade = String(jQuery(this).val() || '');
             self.renderListaGrades();
+        });
+
+        // Abrir/fechar criador inline de Tipo de Empreendimento dentro dos modais
+        jQuery(document).on('click.producaoGradesView', '.btn-toggle-novo-tipo', function()
+        {
+            let target = jQuery(this).attr('data-target');
+            let inp = jQuery(this).attr('data-input');
+            let $wrap = jQuery(target);
+            $wrap.toggleClass('d-none');
+            if (!$wrap.hasClass('d-none'))
+            {
+                jQuery(inp).val('').trigger('focus');
+            }
+        });
+
+        jQuery(document).on('keydown.producaoGradesView', '.input-novo-tipo-inline', function(e)
+        {
+            if (e.key === 'Enter')
+            {
+                e.preventDefault();
+                jQuery(jQuery(this).attr('data-btn')).trigger('click');
+            }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '.btn-criar-tipo-inline', async function()
+        {
+            let $inp = jQuery(jQuery(this).attr('data-input'));
+            let $sel = jQuery(jQuery(this).attr('data-select'));
+            let $wrap = jQuery(jQuery(this).attr('data-wrap'));
+            let nome = String($inp.val() || '').trim();
+            if (!nome)
+            {
+                AppApi.toast('Digite o nome do novo tipo de empreendimento.', 'warning');
+                $inp.trigger('focus');
+                return;
+            }
+            let criado = await self.criarNovoTipo(nome);
+            if (criado)
+            {
+                $sel.val(criado.nome);
+                $inp.val('');
+                $wrap.addClass('d-none');
+            }
+        });
+
+        // Modal de Gerenciamento de Tipos de Empreendimento
+        jQuery(document).on('click.producaoGradesView', '#btn-grade-gerenciar-tipos', function()
+        {
+            jQuery('#modal-novo-tipo-nome').val('');
+            self.renderListaTiposModal();
+            UI.showModal('modal-tipos-empreendimento');
+        });
+
+        jQuery(document).on('keydown.producaoGradesView', '#modal-novo-tipo-nome', function(e)
+        {
+            if (e.key === 'Enter')
+            {
+                e.preventDefault();
+                jQuery('#btn-modal-criar-tipo').trigger('click');
+            }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '#btn-modal-criar-tipo', async function()
+        {
+            let nome = String(jQuery('#modal-novo-tipo-nome').val() || '').trim();
+            if (!nome)
+            {
+                AppApi.toast('Informe o nome do novo tipo de empreendimento.', 'warning');
+                return;
+            }
+            let criado = await self.criarNovoTipo(nome);
+            if (criado)
+            {
+                jQuery('#modal-novo-tipo-nome').val('').trigger('focus');
+                self.renderListaTiposModal();
+            }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '.btn-excluir-tipo-item', function()
+        {
+            let id = Number(jQuery(this).attr('data-id') || 0);
+            let nome = String(jQuery(this).attr('data-nome') || '');
+            AppApi.confirm('Excluir Tipo de Empreendimento', 'Deseja remover o tipo "' + nome + '"?', async function()
+            {
+                try
+                {
+                    await AppApi.del('grades/tipo/' + id);
+                    AppApi.toast('Tipo removido com sucesso.', 'success');
+                    await self.recarregarTipos();
+                    self.renderListaTiposModal();
+                    self.renderListaGrades();
+                    self.renderKpis();
+                }
+                catch (err) {}
+            });
         });
 
         // Nova Grade / Editar Grade
@@ -498,12 +681,16 @@ class ProducaoGradesView extends View
         let r = UI.getRenderer();
         try
         {
-            let [grades, obras] = await Promise.all([
+            let [grades, obras, tipos] = await Promise.all([
                 AppApi.get('grades'),
-                AppApi.get('obras')
+                AppApi.get('obras'),
+                AppApi.get('grades/tipos')
             ]);
             this.grades = Array.isArray(grades) ? grades : [];
             this.obras = Array.isArray(obras) ? obras : [];
+            this.tiposEmpreendimento = Array.isArray(tipos) ? tipos : [];
+
+            this.popularSelectsTipos();
 
             if (!this.gradeSelecionadaId || !this.grades.some(function(g) { return Number(g.id) === Number(this.gradeSelecionadaId); }.bind(this)))
             {
@@ -557,6 +744,10 @@ class ProducaoGradesView extends View
 
         let gAtual = this.grades.find(function(g) { return Number(g.id) === Number(this.gradeSelecionadaId); }.bind(this)) || null;
 
+        let totalTipos = (this.tiposEmpreendimento && this.tiposEmpreendimento.length)
+            ? this.tiposEmpreendimento.length
+            : Object.keys(tiposSet).length;
+
         let html =
             UI.div('col-6 col-xl-3', r.kpiCard({
                 label: 'Grades Cadastradas',
@@ -567,10 +758,10 @@ class ProducaoGradesView extends View
             })) +
             UI.div('col-6 col-xl-3', r.kpiCard({
                 label: 'Tipos de Empreendimento',
-                value: String(Object.keys(tiposSet).length),
+                value: String(totalTipos),
                 icon: 'bi-buildings',
                 tone: 'info',
-                subtitle: 'Vertical, Horizontal, Loteamento...'
+                subtitle: Object.keys(tiposSet).length + ' tipo(s) em uso nas grades'
             })) +
             UI.div('col-6 col-xl-3', r.kpiCard({
                 label: 'Obras Vinculadas',
@@ -824,12 +1015,65 @@ class ProducaoGradesView extends View
         );
     }
 
+    async recarregarTipos()
+    {
+        let tipos = await AppApi.get('grades/tipos');
+        this.tiposEmpreendimento = Array.isArray(tipos) ? tipos : [];
+        this.popularSelectsTipos();
+    }
+
+    async criarNovoTipo(nome)
+    {
+        try
+        {
+            let res = await AppApi.post('grades/tipo', { nome: nome });
+            AppApi.toast((res && res.message) ? res.message : 'Tipo cadastrado!', 'success');
+            await this.recarregarTipos();
+            this.renderListaGrades();
+            this.renderKpis();
+            return (res && res.data) ? res.data : { nome: nome };
+        }
+        catch (err)
+        {
+            return null;
+        }
+    }
+
+    renderListaTiposModal()
+    {
+        let r = UI.getRenderer();
+        let self = this;
+        let lista = this.tiposEmpreendimento || [];
+        if (!lista.length)
+        {
+            jQuery('#modal-tipos-lista').html(r.emptyState('bi-tags', 'Nenhum tipo cadastrado'));
+            return;
+        }
+        let rows = lista.map(function(t)
+        {
+            let emUso = self.grades.filter(function(g) { return g.tipo_empreendimento === t.nome; }).length;
+            let delBtn = emUso > 0
+                ? UI.small(emUso + ' grade(s)', 'text-muted')
+                : UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-excluir-tipo-item', { 'data-id': String(t.id), 'data-nome': t.nome, title: 'Excluir tipo' });
+            return UI.tr(
+                UI.td(UI.strong(AppApi.esc(t.nome), 'small text-dark')) +
+                UI.td(delBtn, 'text-end')
+            );
+        }).join('');
+
+        jQuery('#modal-tipos-lista').html(
+            UI.div('table-responsive', UI.table(UI.tbody(rows), 'table table-sm align-middle mb-0'))
+        );
+    }
+
     abrirModalGrade(grade = null)
     {
         jQuery('#modal-grade-formLabel').text(grade ? 'Editar Grade' : 'Nova Grade de Empreendimento');
         jQuery('#grade-id').val(grade ? String(grade.id) : '');
         jQuery('#grade-nome').val(grade ? grade.nome : '');
-        jQuery('#grade-tipo').val(grade ? grade.tipo_empreendimento : 'Torre Vertical');
+        let tipoPadrao = (this.tiposEmpreendimento && this.tiposEmpreendimento.length) ? this.tiposEmpreendimento[0].nome : 'Torre Vertical';
+        this.popularSelectsTipos(grade ? grade.tipo_empreendimento : tipoPadrao, null);
+        jQuery('#wrap-novo-tipo-grade').addClass('d-none');
         jQuery('#grade-blocos').val(grade && Array.isArray(grade.blocos_padrao) ? grade.blocos_padrao.join(', ') : 'BL 1');
         jQuery('#grade-descricao').val(grade ? (grade.descricao || '') : '');
         UI.showModal('modal-grade-form');
@@ -948,7 +1192,9 @@ class ProducaoGradesView extends View
         });
         jQuery('#capturar-obra-id').html(opts.join(''));
         jQuery('#capturar-nome').val('');
-        jQuery('#capturar-tipo').val('Torre Vertical');
+        let tipoPadrao = (this.tiposEmpreendimento && this.tiposEmpreendimento.length) ? this.tiposEmpreendimento[0].nome : 'Torre Vertical';
+        this.popularSelectsTipos(null, tipoPadrao);
+        jQuery('#wrap-novo-tipo-capturar').addClass('d-none');
         jQuery('#capturar-desc').val('');
         UI.showModal('modal-grade-capturar');
     }

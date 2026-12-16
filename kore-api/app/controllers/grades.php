@@ -116,6 +116,113 @@ class Grades extends Controller
     }
 
     /**
+     * Lista todos os Tipos de Empreendimento cadastrados (unindo com eventuais tipos customizados já usados em grades).
+     * Endpoint: GET /grades/tipos
+     */
+    public function get_tipos()
+    {
+        $rows = Model::query(
+            "SELECT id, nome, ativo FROM tipos_empreendimento WHERE ativo = 1 ORDER BY nome ASC"
+        )->fetchAll(PDO::FETCH_ASSOC);
+
+        $usados = Model::query(
+            "SELECT DISTINCT tipo_empreendimento FROM producao_grades WHERE tipo_empreendimento IS NOT NULL AND tipo_empreendimento != ''"
+        )->fetchAll(PDO::FETCH_COLUMN);
+
+        $nomesExistentes = [];
+        foreach ($rows as $r)
+        {
+            $nomesExistentes[mb_strtolower(trim($r['nome']), 'UTF-8')] = true;
+        }
+
+        foreach ($usados as $tipoNome)
+        {
+            $norm = mb_strtolower(trim((string) $tipoNome), 'UTF-8');
+            if ($norm !== '' && !isset($nomesExistentes[$norm]))
+            {
+                Model::query("INSERT INTO tipos_empreendimento (nome, ativo) VALUES (?, 1)", [trim((string) $tipoNome)]);
+                $newId = (int) Model::getPdo()->lastInsertId();
+                $rows[] = ['id' => $newId, 'nome' => trim((string) $tipoNome), 'ativo' => 1];
+                $nomesExistentes[$norm] = true;
+            }
+        }
+
+        usort($rows, function($a, $b)
+        {
+            return strcasecmp((string) $a['nome'], (string) $b['nome']);
+        });
+
+        return $this->json($rows);
+    }
+
+    /**
+     * Cadastra um novo Tipo de Empreendimento personalizado.
+     * Endpoint: POST /grades/tipo
+     */
+    public function post_tipo()
+    {
+        $data = $this->request->input();
+        $nome = trim((string) ($data['nome'] ?? ''));
+
+        if ($nome === '')
+        {
+            return $this->error('Informe o nome do tipo de empreendimento.', 422);
+        }
+
+        $todos = Model::query("SELECT id, nome FROM tipos_empreendimento")->fetchAll(PDO::FETCH_ASSOC);
+        $alvoNorm = mb_strtolower($nome, 'UTF-8');
+        foreach ($todos as $t)
+        {
+            if (mb_strtolower(trim((string) $t['nome']), 'UTF-8') === $alvoNorm)
+            {
+                Model::query("UPDATE tipos_empreendimento SET ativo = 1 WHERE id = ?", [(int) $t['id']]);
+                return $this->json([
+                    'message' => 'Tipo de empreendimento já cadastrado e selecionado.',
+                    'data' => ['id' => (int) $t['id'], 'nome' => $t['nome'], 'ativo' => 1]
+                ]);
+            }
+        }
+
+        Model::query("INSERT INTO tipos_empreendimento (nome, ativo) VALUES (?, 1)", [substr($nome, 0, 120)]);
+        $newId = (int) Model::getPdo()->lastInsertId();
+
+        return $this->json([
+            'message' => "Tipo \"{$nome}\" cadastrado com sucesso!",
+            'data' => ['id' => $newId, 'nome' => substr($nome, 0, 120), 'ativo' => 1]
+        ], 201);
+    }
+
+    /**
+     * Remove um Tipo de Empreendimento do catálogo (sem apagar grades já cadastradas).
+     * Endpoint: DELETE /grades/tipo/:id
+     */
+    public function delete_tipo($id = null)
+    {
+        if (!$id)
+        {
+            return $this->error('ID do tipo não informado.', 400);
+        }
+        $tipoId = (int) $id;
+        $atual = Model::query("SELECT id, nome FROM tipos_empreendimento WHERE id = ? LIMIT 1", [$tipoId])->fetch(PDO::FETCH_ASSOC);
+        if (!$atual)
+        {
+            return $this->error('Tipo de empreendimento não encontrado.', 404);
+        }
+
+        $emUso = (int) Model::query(
+            "SELECT COUNT(*) FROM producao_grades WHERE tipo_empreendimento = ?",
+            [$atual['nome']]
+        )->fetchColumn();
+        if ($emUso > 0)
+        {
+            return $this->error("Não é possível excluir \"{$atual['nome']}\" pois existem {$emUso} grade(s) usando este tipo.", 422);
+        }
+
+        Model::query("DELETE FROM tipos_empreendimento WHERE id = ?", [$tipoId]);
+        return $this->json(['message' => 'Tipo de empreendimento removido com sucesso.']);
+    }
+
+    /**
      * Cria uma nova Grade de Empreendimento.
      * Endpoint: POST /grades
      */

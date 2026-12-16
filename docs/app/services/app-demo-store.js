@@ -247,6 +247,10 @@ class AppDemoStore
                     {
                         parsed.seq.producao_grade_itens = 1;
                     }
+                    if (!parsed.seq.tipos_empreendimento)
+                    {
+                        parsed.seq.tipos_empreendimento = 7;
+                    }
                     let dirty = false;
                     if (!Array.isArray(parsed.producao_nos))
                     {
@@ -276,6 +280,11 @@ class AppDemoStore
                         parsed.producao_grade_itens = defG.itens;
                         dirty = true;
                     }
+                    if (!Array.isArray(parsed.tipos_empreendimento))
+                    {
+                        parsed.tipos_empreendimento = AppDemoStore.buildDefaultTiposEmpreendimento();
+                        dirty = true;
+                    }
                     if (dirty)
                     {
                         AppDemoStore.saveDb(parsed);
@@ -286,7 +295,7 @@ class AppDemoStore
             catch (e) {}
         }
 
-        let seq = { bases: 3, obras: 5, producao_nos: 1, producao_lancamentos: 1, producao_grades: 1, producao_grade_itens: 1 };
+        let seq = { bases: 3, obras: 5, producao_nos: 1, producao_lancamentos: 1, producao_grades: 1, producao_grade_itens: 1, tipos_empreendimento: 7 };
         let obras = [
             { id: 1, base_id: 1, nome: 'Morada do Sol', coordenador: 'Carlos Alexandre Azevedo Genovez', gerente: 'Gerente Morada do Sol', meta_percentual: 95, ativo: 1 },
             { id: 2, base_id: 1, nome: 'Parque Pontal', coordenador: 'Carlos Alexandre Azevedo Genovez', gerente: 'Gerente Parque Pontal', meta_percentual: 95, ativo: 1 },
@@ -312,7 +321,8 @@ class AppDemoStore
             producao_nos: producaoNos,
             producao_lancamentos: producaoLancamentos,
             producao_grades: defGrades.grades,
-            producao_grade_itens: defGrades.itens
+            producao_grade_itens: defGrades.itens,
+            tipos_empreendimento: AppDemoStore.buildDefaultTiposEmpreendimento()
         };
 
         AppDemoStore.saveDb(db);
@@ -362,6 +372,18 @@ class AppDemoStore
         addItem(g2, 'infra', g2i1, '05.01', 'C.560', 'PAVIMENTAÇÃO INTERTRAVADA', 'M2', 5400, 1, 980000, 1);
 
         return { grades: grades, itens: itens };
+    }
+
+    static buildDefaultTiposEmpreendimento()
+    {
+        return [
+            { id: 1, nome: 'Torre Vertical', ativo: 1 },
+            { id: 2, nome: 'Condomínio Horizontal', ativo: 1 },
+            { id: 3, nome: 'Loteamento / Infra', ativo: 1 },
+            { id: 4, nome: 'Comercial / Misto', ativo: 1 },
+            { id: 5, nome: 'Galpão / Industrial', ativo: 1 },
+            { id: 6, nome: 'Personalizado', ativo: 1 }
+        ];
     }
 
     static saveDb(db)
@@ -1202,6 +1224,38 @@ class AppDemoStore
                 return out;
             };
 
+            if (m === 'GET' && subAction === 'tipos')
+            {
+                let tipos = (db.tipos_empreendimento || AppDemoStore.buildDefaultTiposEmpreendimento()).slice();
+                tipos.sort(function(a, b) { return String(a.nome).localeCompare(String(b.nome)); });
+                return tipos;
+            }
+            if (m === 'POST' && subAction === 'tipo')
+            {
+                let nome = String((data && data.nome) || '').trim();
+                if (!nome) { throw new Error('Informe o nome do tipo de empreendimento.'); }
+                db.tipos_empreendimento = db.tipos_empreendimento || AppDemoStore.buildDefaultTiposEmpreendimento();
+                let ex = db.tipos_empreendimento.find(function(t) { return t.nome.toLowerCase() === nome.toLowerCase(); });
+                if (ex)
+                {
+                    return { message: 'Tipo de empreendimento já cadastrado e selecionado.', data: ex };
+                }
+                let novo = { id: db.seq.tipos_empreendimento++, nome: nome, ativo: 1 };
+                db.tipos_empreendimento.push(novo);
+                AppDemoStore.saveDb(db);
+                return { message: 'Tipo "' + nome + '" cadastrado com sucesso!', data: novo };
+            }
+            if (m === 'DELETE' && subAction === 'tipo' && subId)
+            {
+                db.tipos_empreendimento = db.tipos_empreendimento || [];
+                let t = db.tipos_empreendimento.find(function(x) { return Number(x.id) === subId; });
+                if (!t) { throw new Error('Tipo não encontrado.'); }
+                let emUso = (db.producao_grades || []).filter(function(g) { return g.tipo_empreendimento === t.nome; }).length;
+                if (emUso > 0) { throw new Error('Não é possível excluir "' + t.nome + '" pois existem ' + emUso + ' grade(s) usando este tipo.'); }
+                db.tipos_empreendimento = db.tipos_empreendimento.filter(function(x) { return Number(x.id) !== subId; });
+                AppDemoStore.saveDb(db);
+                return { message: 'Tipo de empreendimento removido com sucesso.' };
+            }
             if (m === 'GET' && id)
             {
                 let g = (db.producao_grades || []).find(function(x) { return Number(x.id) === id; });
