@@ -300,6 +300,217 @@ class Producao extends Controller
     }
 
     /**
+     * Importa em lote (transacional) itens físico-financeiros de planilha Excel/CSV
+     * reconstruindo a hierarquia (parent_key -> parent_id) sem dupla contagem.
+     * Endpoint: POST /producao/importar
+     */
+    public function post_importar()
+    {
+        $data = $this->request->input();
+        $obraId = (int) ($data['obra_id'] ?? 0);
+        $modo = strtolower(trim((string) ($data['modo'] ?? 'substituir')));
+        if (!in_array($modo, ['substituir', 'acrescentar'], true))
+        {
+            $modo = 'substituir';
+        }
+
+        $competenciaPadrao = trim((string) ($data['competencia'] ?? ''));
+        $itens = $data['itens'] ?? [];
+
+        if ($obraId <= 0)
+        {
+            return $this->error('Selecione a obra antes de importar a planilha.', 422);
+        }
+
+        $obra = Model::query("SELECT id, nome FROM obras WHERE id = ? LIMIT 1", [$obraId])->fetch(PDO::FETCH_ASSOC);
+        if (!$obra)
+        {
+            return $this->error('Obra não encontrada para importação.', 404);
+        }
+
+        if (!is_array($itens) || count($itens) === 0)
+        {
+            return $this->error('Nenhum item válido encontrado para importação.', 422);
+        }
+
+        if (count($itens) > 5000)
+        {
+            return $this->error('Limite máximo de 5.000 itens por importação excedido.', 422);
+        }
+
+        // Identifica categorias válidas presentes no lote e quais chaves atuam como pais (grupos/subtotais)
+        $categoriasSet = [];
+        $parentKeysSet = [];
+        foreach ($itens as $item)
+        {
+            $cat = strtolower(trim((string) ($item['categoria'] ?? '')));
+            if (in_array($cat, self::CATEGORIAS_VALIDAS, true))
+            {
+                $categoriasSet[$cat] = true;
+            }
+            $pKey = isset($item['parent_key']) && $item['parent_key'] !== '' && $item['parent_key'] !== null
+                ? (string) $item['parent_key']
+                : null;
+            if ($pKey !== null)
+            {
+                $parentKeysSet[$pKey] = true;
+            }
+        }
+
+        $categorias = array_keys($categoriasSet);
+        if (empty($categorias))
+        {
+            return $this->error('Nenhuma categoria válida ("habitacao" ou "infra") informada na importação.', 422);
+        }
+
+        $pdo = Model::getPdo();
+        if (!$pdo)
+        {
+            return $this->error('Conexão com o banco de dados indisponível.', 500);
+        }
+
+        $keyToId = [];
+        $inserted = 0;
+        $totalOrcado = 0.0;
+        $totalMedido = 0.0;
+        $totalMes = 0.0;
+        $totalFrentes = 0;
+        $totalFolhas = 0;
+
+        try
+        {
+            $pdo->beginTransaction();
+
+            // No modo substituir, remove apenas os nós das categorias presentes na planilha
+            if ($modo === 'substituir')
+            {
+                $placeholders = implode(',', array_fill(0, count($categorias), '?'));
+                $paramsDel = array_merge([$obraId], $categorias);
+                $stmtDel = $pdo->prepare("DELETE FROM producao_nos WHERE obra_id = ? AND categoria IN ({$placeholders})");
+                $stmtDel->execute($paramsDel);
+            }
+
+            $stmtIns = $pdo->prepare(
+                "INSERT INTO producao_nos (
+                    obra_id, categoria, parent_id, codigo, codigo_composicao, nome, unidade,
+                    status, progresso, valor_orcado, valor_medido_acumulado, valor_medido_mes,
+                    competencia, ordem, observacoes
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            );
+
+            foreach ($itens as $idx => $item)
+            {
+                $categoria = strtolower(trim((string) ($item['categoria'] ?? '')));
+                $nome = trim((string) ($item['nome'] ?? ''));
+                if (!in_array($categoria, self::CATEGORIAS_VALIDAS, true) || $nome === '')
+                {
+                    continue;
+                }
+
+                $tempKey = isset($item['temp_key']) && $item['temp_key'] !== ''
+                    ? (string) $item['temp_key']
+                    : ('row_' . $idx);
+                $parentKey = isset($item['parent_key']) && $item['parent_key'] !== '' && $item['parent_key'] !== null
+                    ? (string) $item['parent_key']
+                    : null;
+                $parentId = ($parentKey !== null && isset($keyToId[$parentKey])) ? $keyToId[$parentKey] : null;
+                $isParent = isset($parentKeysSet[$tempKey]);
+
+                $codigo = trim((string) ($item['codigo'] ?? ''));
+                $codigoComposicao = trim((string) ($item['codigo_composicao'] ?? ''));
+                $unidade = strtoupper(trim((string) ($item['unidade'] ?? '')));
+                $competencia = trim((string) ($item['competencia'] ?? '')) ?: $competenciaPadrao;
+                $ordem = isset($item['ordem']) && $item['ordem'] !== '' ? (int) $item['ordem'] : ($idx + 1);
+                $observacoes = trim((string) ($item['observacoes'] ?? ''));
+
+                // Nós que possuem filhos têm seus valores consolidados automaticamente (evita dupla contagem)
+                if ($isParent)
+                {
+                    $valorOrcado = 0.0;
+                    $valorMedido = 0.0;
+                    $valorMes = 0.0;
+                }
+                else
+                {
+                    $valorOrcado = $this->parseMoney($item['valor_orcado'] ?? 0);
+                    $valorMedido = $this->parseMoney($item['valor_medido_acumulado'] ?? 0);
+                    $valorMes = $this->parseMoney($item['valor_medido_mes'] ?? 0);
+                    $totalOrcado += $valorOrcado;
+                    $totalMedido += $valorMedido;
+                    $totalMes += $valorMes;
+                    $totalFolhas++;
+                }
+
+                if ($parentId === null)
+                {
+                    $totalFrentes++;
+                }
+
+                if ($valorOrcado > 0)
+                {
+                    $progresso = round(min(999.99, ($valorMedido / $valorOrcado) * 100.0), 2);
+                }
+                else
+                {
+                    $progresso = isset($item['progresso']) && $item['progresso'] !== ''
+                        ? max(0.0, min(100.0, (float) $item['progresso']))
+                        : 0.0;
+                }
+
+                $status = strtolower(trim((string) ($item['status'] ?? '')));
+                if (!in_array($status, self::STATUS_VALIDOS, true))
+                {
+                    $status = $progresso >= 99.95 ? 'concluido' : ($progresso > 0 ? 'em_andamento' : 'nao_iniciado');
+                }
+
+                $stmtIns->execute([
+                    $obraId,
+                    $categoria,
+                    $parentId,
+                    $codigo,
+                    $codigoComposicao,
+                    $nome,
+                    $unidade,
+                    $status,
+                    $progresso,
+                    $valorOrcado,
+                    $valorMedido,
+                    $valorMes,
+                    $competencia,
+                    $ordem,
+                    $observacoes
+                ]);
+
+                $keyToId[$tempKey] = (int) $pdo->lastInsertId();
+                $inserted++;
+            }
+
+            $pdo->commit();
+        }
+        catch (Throwable $e)
+        {
+            if ($pdo->inTransaction())
+            {
+                $pdo->rollBack();
+            }
+            return $this->error('Falha ao importar planilha: ' . $e->getMessage(), 500);
+        }
+
+        return $this->json([
+            'message' => "Planilha importada com sucesso! {$inserted} item(ns) gravado(s).",
+            'imported_count' => $inserted,
+            'categorias' => $categorias,
+            'resumo' => [
+                'frentes' => $totalFrentes,
+                'folhas' => $totalFolhas,
+                'orcado' => round($totalOrcado, 2),
+                'medido' => round($totalMedido, 2),
+                'mes' => round($totalMes, 2)
+            ]
+        ], 201);
+    }
+
+    /**
      * Normaliza valores monetários positivos recebidos da requisição.
      */
     private function parseMoney($value): float

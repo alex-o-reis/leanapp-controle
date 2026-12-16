@@ -1828,6 +1828,22 @@ select.form-select::picker-icon,
     text-overflow: ellipsis;
 }
 
+.producao-import-table-wrap
+{
+    max-height: 290px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.producao-import-table-wrap thead th
+{
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background-color: #F1F5F9 !important;
+}
+
 @media (max-width: 1199.98px)
 {
     .producao-fin-grid

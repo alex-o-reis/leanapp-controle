@@ -15,10 +15,12 @@ description: Base schema, REST endpoints, frontend services (AppApi, AppDemoStor
   - `GET/POST/PUT/DELETE /bases`
   - `GET/POST/PUT/DELETE /obras`
   - `GET/POST/PUT/DELETE /producao` (suporta `obra_id` e `categoria=todas|habitacao|infra`)
+  - `POST /producao/importar` (importação transacional em lote de planilhas Excel/CSV com hierarquia `temp_key`/`parent_key` sem dupla contagem)
   - `GET /dashboard`
 
 ## Frontend Services
-- `AppApi` (`kore-front/app/services/app-api.js`): jQuery AJAX wrapper, `UI.toast`, `AppApi.confirm`, `America/Sao_Paulo` date helpers, `getBaseLogoUrl`, `buildPrintHeader`, `buildPrintFooter`.
+- `AppApi` (`kore-front/app/services/app-api.js`): jQuery AJAX wrapper, `UI.toast`, `AppApi.confirm`, `America/Sao_Paulo` date helpers, `formatMoeda`, `formatCompetencia`, `exportCsv`, `getBaseLogoUrl`, `buildPrintHeader`, `buildPrintFooter`.
+- `ProducaoImportService` (`kore-front/app/services/producao-import.js`): Leitura de `.xlsx`, `.xls` e `.csv` via SheetJS + fallback CSV, reconstrução de hierarquia WBS/Frente, prevenção de dupla contagem e geração de planilha modelo (`.xlsx`).
 - `AppDemoStore` (`docs/app/services/app-demo-store.js`): `localStorage` mock (`leanapp_controle_demo_db_v1`) activated when `window.KORE_STATIC_DEMO === true`.
 
 ## Target Functional Scope

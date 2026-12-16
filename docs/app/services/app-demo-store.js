@@ -351,6 +351,94 @@ class AppDemoStore
 
         if (resource === 'producao')
         {
+            let subAction = parts[1] ? String(parts[1]).toLowerCase() : '';
+            if (m === 'POST' && subAction === 'importar')
+            {
+                let obraId = Number((data && data.obra_id) || 0);
+                let modo = String((data && data.modo) || 'substituir').toLowerCase();
+                let compPadrao = String((data && data.competencia) || '2026-11').trim();
+                let itens = Array.isArray(data && data.itens) ? data.itens : [];
+                if (obraId <= 0 || !itens.length)
+                {
+                    throw new Error('Dados inválidos para importação da planilha.');
+                }
+
+                let catSet = {};
+                let parentKeysSet = {};
+                itens.forEach(function(it)
+                {
+                    let c = String(it.categoria || '').toLowerCase();
+                    if (c === 'habitacao' || c === 'infra') { catSet[c] = true; }
+                    if (it.parent_key) { parentKeysSet[String(it.parent_key)] = true; }
+                });
+                let categorias = Object.keys(catSet);
+
+                if (modo === 'substituir' && categorias.length)
+                {
+                    db.producao_nos = db.producao_nos.filter(function(n)
+                    {
+                        return !(Number(n.obra_id) === obraId && categorias.indexOf(n.categoria) !== -1);
+                    });
+                }
+
+                let keyToId = {};
+                let inserted = 0;
+                itens.forEach(function(it, idx)
+                {
+                    let cat = String(it.categoria || '').toLowerCase();
+                    let nome = String(it.nome || '').trim();
+                    if ((cat !== 'habitacao' && cat !== 'infra') || !nome)
+                    {
+                        return;
+                    }
+                    let tempKey = String(it.temp_key || ('row_' + idx));
+                    let parentKey = it.parent_key ? String(it.parent_key) : null;
+                    let parentId = (parentKey && keyToId[parentKey]) ? keyToId[parentKey] : null;
+                    let isParent = !!parentKeysSet[tempKey];
+
+                    let orc = isParent ? 0 : Math.max(0, Number(it.valor_orcado || 0));
+                    let med = isParent ? 0 : Math.max(0, Number(it.valor_medido_acumulado || 0));
+                    let mes = isParent ? 0 : Math.max(0, Number(it.valor_medido_mes || 0));
+                    let prog = orc > 0
+                        ? Math.min(999.99, Math.round(((med / orc) * 100) * 100) / 100)
+                        : Math.max(0, Math.min(100, Number(it.progresso || 0)));
+                    let status = String(it.status || '').toLowerCase();
+                    if (['nao_iniciado', 'em_andamento', 'concluido', 'atrasado'].indexOf(status) === -1)
+                    {
+                        status = prog >= 99.95 ? 'concluido' : (prog > 0 ? 'em_andamento' : 'nao_iniciado');
+                    }
+
+                    let novo = {
+                        id: db.seq.producao_nos++,
+                        obra_id: obraId,
+                        categoria: cat,
+                        parent_id: parentId,
+                        codigo: String(it.codigo || '').trim(),
+                        codigo_composicao: String(it.codigo_composicao || '').trim(),
+                        nome: nome,
+                        unidade: String(it.unidade || '').trim().toUpperCase(),
+                        status: status,
+                        progresso: prog,
+                        valor_orcado: orc,
+                        valor_medido_acumulado: med,
+                        valor_medido_mes: mes,
+                        competencia: String(it.competencia || compPadrao).trim(),
+                        ordem: Number(it.ordem || (idx + 1)),
+                        observacoes: String(it.observacoes || '').trim()
+                    };
+                    db.producao_nos.push(novo);
+                    keyToId[tempKey] = novo.id;
+                    inserted++;
+                });
+
+                AppDemoStore.saveDb(db);
+                return {
+                    message: 'Planilha importada com sucesso! ' + inserted + ' item(ns) gravado(s).',
+                    imported_count: inserted,
+                    categorias: categorias
+                };
+            }
+
             if (m === 'GET')
             {
                 if (id)

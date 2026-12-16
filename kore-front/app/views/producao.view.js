@@ -36,6 +36,10 @@ class ProducaoView extends View
         this.somenteFolhas = true;
         this.limiteTarefas = 15;
 
+        // Estado da importação de planilha Excel/CSV
+        this.importArquivoAtual = null;
+        this.importPreview = null;
+
         this.renderShell();
         this.carregarInicial();
     }
@@ -170,6 +174,12 @@ class ProducaoView extends View
                 UI.icon(privIcon, 'me-1') + UI.span('', privLabel, { id: 'label-toggle-privacidade' }),
                 ProducaoView.ocultarValores ? 'btn-navy btn-sm' : 'btn-outline-secondary btn-sm',
                 { title: 'Desfocar valores monetários (R$) mantendo percentuais visíveis' }
+            ) +
+            UI.button(
+                'btn-abrir-importar-producao',
+                UI.icon('bi-file-earmark-arrow-up', 'me-1') + 'Importar Planilha',
+                'btn-primary btn-sm',
+                { title: 'Importar planilha de medição (.xlsx, .xls ou .csv) para esta obra' }
             ) +
             UI.button(
                 'btn-exportar-csv-producao',
@@ -314,10 +324,44 @@ class ProducaoView extends View
 
         let modalNo = UI.modal('modal-producao-no', 'Item de Produção', modalBody, modalFooter, 'modal-lg');
 
+        // Modal de importação de planilha Excel/CSV com pré-visualização
+        let importHeaderBanner = UI.div(
+            'alert alert-light border d-flex align-items-center justify-content-between flex-wrap gap-2 py-2 px-3 mb-3 small',
+            UI.div('', UI.icon('bi-building', 'me-1 text-primary') + UI.span('', 'Obra destino: ') + UI.element('strong', { id: 'import-obra-label' }, '—')) +
+            UI.button('btn-baixar-modelo-import', UI.icon('bi-file-earmark-spreadsheet', 'me-1') + 'Baixar Planilha Modelo (.xlsx)', 'btn-outline-primary btn-sm')
+        );
+
+        let importForm =
+            UI.div(
+                'row g-2 mb-2',
+                UI.col(5, UI.fileUpload('import-arquivo', 'Planilha de Medição (.xlsx, .xls ou .csv)', false, '.xlsx,.xls,.csv')) +
+                UI.col(2, UI.input('month', 'import-competencia', false, 'Competência', '')) +
+                UI.col(3, r.nativeSelect('import-modo', 'Modo de Importação', [
+                    { value: 'substituir', text: 'Substituir aba(s) do arquivo' },
+                    { value: 'acrescentar', text: 'Acrescentar à árvore atual' }
+                ], false)) +
+                UI.col(2, r.nativeSelect('import-categoria-padrao', 'Aba padrão', [
+                    { value: 'habitacao', text: 'Habitação' },
+                    { value: 'infra', text: 'Infra' }
+                ], false))
+            );
+
+        let importPreviewBox = UI.div(
+            'producao-import-preview',
+            '',
+            { id: 'import-preview-container' }
+        );
+
+        let importFooter =
+            UI.button('btn-cancelar-import', 'Cancelar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' }) +
+            UI.button('btn-confirmar-importacao', UI.icon('bi-check2-circle', 'me-1') + 'Confirmar Importação', 'btn-primary', { disabled: 'disabled' });
+
+        let modalImport = UI.modal('modal-importar-producao', 'Importar Planilha de Medição (Excel / CSV)', importHeaderBanner + importForm + importPreviewBox, importFooter, 'modal-xl');
+
         let rootClass = 'leanapp-has-print-header' + (ProducaoView.ocultarValores ? ' producao-hide-values' : '');
         let rootHtml = UI.div(
             rootClass,
-            printHeaderSlot + header + kpiRow + noticeStrip + executiveRow + workspace + tasksSection + printFooterSlot + modalNo,
+            printHeaderSlot + header + kpiRow + noticeStrip + executiveRow + workspace + tasksSection + printFooterSlot + modalNo + modalImport,
             { id: 'producao-root' }
         );
 
@@ -371,6 +415,41 @@ class ProducaoView extends View
                 .toggleClass('bi-eye', ProducaoView.ocultarValores)
                 .toggleClass('bi-eye-slash', !ProducaoView.ocultarValores);
             jQuery('#label-toggle-privacidade').text(ProducaoView.ocultarValores ? 'Mostrar valores' : 'Ocultar valores');
+        });
+
+        // Abrir modal de importação de planilha Excel/CSV
+        jQuery(document).on('click.producaoView', '#btn-abrir-importar-producao', function()
+        {
+            self.abrirModalImportacao();
+        });
+
+        // Baixar planilha modelo (.xlsx)
+        jQuery(document).on('click.producaoView', '#btn-baixar-modelo-import', function()
+        {
+            ProducaoImportService.downloadTemplate();
+            AppApi.toast('Planilha modelo gerada com as abas Habitação e Infra.', 'success');
+        });
+
+        // Selecionar arquivo ou alterar parâmetros no modal de importação -> gera pré-visualização imediata
+        jQuery(document).on('change.producaoView', '#import-arquivo', function()
+        {
+            let files = this.files;
+            self.importArquivoAtual = (files && files.length) ? files[0] : null;
+            self.processarPreviewImportacao();
+        });
+
+        jQuery(document).on('change.producaoView', '#import-competencia, #import-categoria-padrao', function()
+        {
+            if (self.importArquivoAtual)
+            {
+                self.processarPreviewImportacao();
+            }
+        });
+
+        // Confirmar importação em lote
+        jQuery(document).on('click.producaoView', '#btn-confirmar-importacao', function()
+        {
+            self.confirmarImportacao();
         });
 
         // Exportação CSV das tarefas filtradas
@@ -2119,6 +2198,266 @@ class ProducaoView extends View
 
         AppApi.exportCsv('producao-' + slugObra + '-' + this.categoria + '.csv', headers, rows);
         AppApi.toast('Exportação CSV concluída (' + tarefas.length + ' tarefas).', 'success');
+    }
+
+    /**
+     * Abre o modal de importação de planilha Excel/CSV limpando o estado anterior.
+     */
+    abrirModalImportacao()
+    {
+        if (!this.obraIdSelecionada)
+        {
+            AppApi.toast('Selecione uma obra antes de importar uma planilha.', 'warning');
+            return;
+        }
+        let obra = this.getObraAtual();
+        let labelObra = obra ? ((obra.base_codigo ? '[' + obra.base_codigo + '] ' : '') + obra.nome) : ('Obra #' + this.obraIdSelecionada);
+        let catPadrao = this.categoria === 'infra' ? 'infra' : 'habitacao';
+
+        this.importArquivoAtual = null;
+        this.importPreview = null;
+
+        jQuery('#import-obra-label').text(labelObra);
+        jQuery('#import-arquivo').val('');
+        jQuery('#import-competencia').val(this.getCompetenciaAtual());
+        jQuery('#import-modo').val('substituir');
+        jQuery('#import-categoria-padrao').val(catPadrao);
+        jQuery('#btn-confirmar-importacao')
+            .prop('disabled', true)
+            .html(UI.icon('bi-check2-circle', 'me-1') + 'Confirmar Importação');
+
+        this.renderImportPreviewInicial();
+        UI.showModal('modal-importar-producao');
+    }
+
+    /**
+     * Renderiza o estado inicial orientativo da área de pré-visualização da importação.
+     */
+    renderImportPreviewInicial()
+    {
+        let r = UI.getRenderer();
+        let ajuda = UI.div(
+            'text-center py-4 px-3',
+            UI.div('leanapp-empty-icon mb-2', UI.icon('bi-file-earmark-spreadsheet')) +
+            UI.h6('Selecione uma planilha Excel (.xlsx / .xls) ou CSV para pré-visualizar', 'fw-semibold text-dark mb-2') +
+            UI.p(
+                'Colunas detectadas automaticamente: ' +
+                UI.strong('Item / Código WBS') + ', ' +
+                UI.strong('Composição') + ', ' +
+                UI.strong('Descrição') + ', ' +
+                UI.strong('Unid.') + ', ' +
+                UI.strong('Orçado') + ', ' +
+                UI.strong('Medido até a data') + ' e ' +
+                UI.strong('Produção no mês') + '.',
+                'small text-muted mb-1'
+            ) +
+            UI.small(
+                'Planilhas Excel com abas "Habitação" e "Infra" são separadas automaticamente e linhas de subtotal/pai nunca causam dupla contagem.',
+                'text-muted d-block'
+            )
+        );
+        jQuery('#import-preview-container').html(r.card('', ajuda, '', 'mb-0'));
+    }
+
+    /**
+     * Lê o arquivo selecionado com ProducaoImportService e exibe resumo e amostra antes da gravação.
+     */
+    async processarPreviewImportacao()
+    {
+        let r = UI.getRenderer();
+        let $box = jQuery('#import-preview-container');
+        let $btn = jQuery('#btn-confirmar-importacao');
+
+        if (!this.importArquivoAtual)
+        {
+            this.importPreview = null;
+            $btn.prop('disabled', true).html(UI.icon('bi-check2-circle', 'me-1') + 'Confirmar Importação');
+            this.renderImportPreviewInicial();
+            return;
+        }
+
+        $btn.prop('disabled', true);
+        $box.html(UI.div('text-center text-muted py-4', UI.icon('bi-hourglass-split', 'me-1') + 'Lendo e analisando a planilha...'));
+
+        try
+        {
+            let parsed = await ProducaoImportService.parseFile(this.importArquivoAtual, {
+                competencia: jQuery('#import-competencia').val() || this.getCompetenciaAtual(),
+                categoriaPadrao: jQuery('#import-categoria-padrao').val() || 'habitacao'
+            });
+            this.importPreview = parsed;
+
+            let res = parsed.resumo;
+            let resumoGrid = UI.div(
+                'producao-fin-grid mb-3',
+                UI.div('producao-fin-pill',
+                    UI.span('producao-fin-pill-label', 'Estrutura Detectada') +
+                    UI.span('producao-fin-pill-val', res.frentes + ' frente(s) · ' + res.folhas + ' tarefa(s)')
+                ) +
+                UI.div('producao-fin-pill',
+                    UI.span('producao-fin-pill-label', 'Orçamento Total') +
+                    UI.span('producao-fin-pill-val producao-sensitive', AppApi.formatMoeda(res.orcado))
+                ) +
+                UI.div('producao-fin-pill',
+                    UI.span('producao-fin-pill-label', 'Medido Acumulado') +
+                    UI.span('producao-fin-pill-val producao-sensitive text-success', AppApi.formatMoeda(res.medido))
+                ) +
+                UI.div('producao-fin-pill',
+                    UI.span('producao-fin-pill-label', 'Avanço / Mês') +
+                    UI.span('producao-fin-pill-val', AppApi.formatNota(res.percentual) + (res.mes > 0 ? ' · ' + AppApi.formatMoeda(res.mes) : ''))
+                )
+            );
+
+            let badgesAbas = parsed.abasDetectadas.map(function(a)
+            {
+                let tone = a.categoria === 'infra' ? 'info' : 'navy';
+                let catTxt = a.categoria === 'infra' ? 'Infra' : 'Habitação';
+                return r.statusBadge(AppApi.esc(a.nome) + ' → ' + catTxt + ' (' + a.linhas + ')', tone);
+            }).join(' ');
+
+            let avisosHtml = '';
+            if (parsed.avisos && parsed.avisos.length)
+            {
+                avisosHtml = UI.div(
+                    'alert alert-warning py-2 px-3 small mb-2',
+                    UI.icon('bi-exclamation-triangle', 'me-1') + AppApi.esc(parsed.avisos.join(' · '))
+                );
+            }
+
+            let amostra = parsed.itens.slice(0, 12);
+            let rowsHtml = amostra.map(function(it)
+            {
+                let catTone = it.categoria === 'infra' ? 'info' : 'navy';
+                let catLabel = it.categoria === 'infra' ? 'Infra' : 'Habitação';
+                let pct = it.valor_orcado > 0 ? ((it.valor_medido_acumulado / it.valor_orcado) * 100) : Number(it.progresso || 0);
+                let rowCls = it._isParent ? 'table-light fw-semibold' : '';
+                let codeHtml =
+                    UI.span('producao-task-code', it.codigo ? AppApi.esc(it.codigo) : '—') +
+                    (it.codigo_composicao ? UI.span('producao-task-comp', AppApi.esc(it.codigo_composicao)) : '');
+
+                return UI.tr(
+                    UI.td(r.statusBadge(catLabel, catTone, 'producao-count-pill')) +
+                    UI.td(codeHtml) +
+                    UI.td(
+                        AppApi.esc(it.nome) +
+                        (it._isParent ? UI.span('badge bg-secondary-subtle text-secondary ms-1', 'Grupo') : '')
+                    ) +
+                    UI.td(it.unidade ? AppApi.esc(it.unidade) : '—') +
+                    UI.td(it._isParent ? UI.small('Consolidado', 'text-muted') : UI.span('producao-sensitive producao-tabular', AppApi.formatMoeda(it.valor_medido_acumulado)), 'text-end') +
+                    UI.td(it._isParent ? UI.small('Consolidado', 'text-muted') : UI.span('producao-sensitive producao-tabular', AppApi.formatMoeda(it.valor_orcado)), 'text-end') +
+                    UI.td(it._isParent ? '—' : UI.span('producao-tabular', AppApi.formatNota(pct)), 'text-end'),
+                    rowCls
+                );
+            }).join('');
+
+            let tabelaPreview = UI.div(
+                'producao-import-table-wrap',
+                UI.table(
+                    UI.thead(UI.tr(
+                        UI.th('Aba') +
+                        UI.th('Item') +
+                        UI.th('Descrição') +
+                        UI.th('Unid.') +
+                        UI.th('Medido Acum.', 'text-end') +
+                        UI.th('Orçado', 'text-end') +
+                        UI.th('%', 'text-end')
+                    )) +
+                    UI.tbody(rowsHtml),
+                    'table table-sm align-middle mb-0'
+                )
+            );
+
+            let rodapeAmostra = parsed.itens.length > amostra.length
+                ? UI.small('Exibindo amostra dos primeiros ' + amostra.length + ' de ' + parsed.itens.length + ' itens detectados.', 'text-muted d-block mt-2')
+                : UI.small('Todos os ' + parsed.itens.length + ' itens prontos para importação.', 'text-muted d-block mt-2');
+
+            $box.html(
+                UI.div('d-flex align-items-center flex-wrap gap-2 mb-2', badgesAbas) +
+                avisosHtml +
+                resumoGrid +
+                tabelaPreview +
+                rodapeAmostra
+            );
+
+            $btn.prop('disabled', false).html(
+                UI.icon('bi-check2-circle', 'me-1') + 'Importar ' + parsed.itens.length + ' Item(ns)'
+            );
+        }
+        catch (err)
+        {
+            this.importPreview = null;
+            $btn.prop('disabled', true).html(UI.icon('bi-check2-circle', 'me-1') + 'Confirmar Importação');
+            $box.html(
+                UI.div(
+                    'alert alert-danger mb-0 small',
+                    UI.icon('bi-x-circle-fill', 'me-1') + AppApi.esc(err && err.message ? err.message : 'Falha ao ler a planilha.')
+                )
+            );
+        }
+    }
+
+    /**
+     * Envia o lote pré-visualizado para POST /producao/importar e recarrega o painel.
+     */
+    async confirmarImportacao()
+    {
+        if (!this.importPreview || !this.importPreview.itens || !this.importPreview.itens.length)
+        {
+            AppApi.toast('Selecione uma planilha válida antes de confirmar.', 'warning');
+            return;
+        }
+
+        let $btn = jQuery('#btn-confirmar-importacao');
+        $btn.prop('disabled', true).html(UI.icon('bi-hourglass-split', 'me-1') + 'Importando...');
+
+        let payload = {
+            obra_id: Number(this.obraIdSelecionada),
+            modo: String(jQuery('#import-modo').val() || 'substituir'),
+            competencia: String(jQuery('#import-competencia').val() || this.getCompetenciaAtual()),
+            categorias: this.importPreview.categorias,
+            itens: this.importPreview.itens.map(function(it)
+            {
+                return {
+                    temp_key: it.temp_key,
+                    parent_key: it.parent_key,
+                    categoria: it.categoria,
+                    codigo: it.codigo,
+                    codigo_composicao: it.codigo_composicao,
+                    nome: it.nome,
+                    unidade: it.unidade,
+                    valor_orcado: it.valor_orcado,
+                    valor_medido_acumulado: it.valor_medido_acumulado,
+                    valor_medido_mes: it.valor_medido_mes,
+                    progresso: it.progresso,
+                    status: it.status,
+                    competencia: it.competencia,
+                    ordem: it.ordem,
+                    observacoes: it.observacoes
+                };
+            })
+        };
+
+        try
+        {
+            let res = await AppApi.post('producao/importar', payload);
+            UI.hideModal('modal-importar-producao');
+            AppApi.toast((res && res.message) ? res.message : 'Planilha importada com sucesso!', 'success');
+
+            this.selectedNodeId = null;
+            this.filtroFrenteId = '';
+            this.filtroBuscaTarefas = '';
+            this.filtroStatusTarefas = '';
+            this.limiteTarefas = 15;
+            this.expandedNodes = {};
+
+            await this.carregarProducao();
+        }
+        catch (err)
+        {
+            $btn.prop('disabled', false).html(
+                UI.icon('bi-check2-circle', 'me-1') + 'Importar ' + this.importPreview.itens.length + ' Item(ns)'
+            );
+        }
     }
 
     /**
