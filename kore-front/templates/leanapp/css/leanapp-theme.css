@@ -1844,6 +1844,34 @@ select.form-select::picker-icon,
     background-color: #F1F5F9 !important;
 }
 
+.producao-comp-select
+{
+    background-color: #EFF6FF !important;
+    color: #1E40AF !important;
+    border-color: #BFDBFE !important;
+    font-weight: 600;
+}
+
+.producao-chart-wrap
+{
+    position: relative;
+    height: 310px;
+    width: 100%;
+}
+
+.producao-lanc-sticky-bar
+{
+    position: sticky;
+    bottom: 8px;
+    z-index: 1015;
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--primary);
+    border-radius: 10px;
+    padding: 10px 14px;
+    box-shadow: 0 -4px 14px rgba(8, 40, 59, 0.08);
+}
+
 @media (max-width: 1199.98px)
 {
     .producao-fin-grid

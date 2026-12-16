@@ -68,8 +68,86 @@ class Producao extends Controller
         }
         $sql .= ' ORDER BY p.categoria ASC, p.ordem ASC, p.id ASC';
 
-        $stmt = Model::query($sql, $params);
-        return $this->json($stmt->fetchAll(PDO::FETCH_ASSOC));
+        $rows = Model::query($sql, $params)->fetchAll(PDO::FETCH_ASSOC);
+
+        // Quando uma competência específica é solicitada, projeta os acumulados até o mês a partir de producao_lancamentos
+        $competencia = trim((string) ($this->request->get('competencia') ?? ''));
+        if ($obraId !== null && $obraId !== '' && preg_match('/^\d{4}-\d{2}$/', $competencia) && !empty($rows))
+        {
+            $hasLanc = (int) Model::query("SELECT COUNT(*) FROM producao_lancamentos WHERE obra_id = ?", [(int) $obraId])->fetchColumn();
+            if ($hasLanc > 0)
+            {
+                $acumRows = Model::query(
+                    "SELECT no_id,
+                            SUM(CASE WHEN competencia <= ? THEN valor_mes ELSE 0 END) AS acum_ate_mes,
+                            SUM(CASE WHEN competencia = ? THEN valor_mes ELSE 0 END) AS valor_no_mes
+                     FROM producao_lancamentos
+                     WHERE obra_id = ?
+                     GROUP BY no_id",
+                    [$competencia, $competencia, (int) $obraId]
+                )->fetchAll(PDO::FETCH_ASSOC);
+
+                $lancByNo = [];
+                foreach ($acumRows as $ar)
+                {
+                    $lancByNo[(int) $ar['no_id']] = [
+                        'acum' => round((float) ($ar['acum_ate_mes'] ?? 0), 2),
+                        'mes'  => round((float) ($ar['valor_no_mes'] ?? 0), 2)
+                    ];
+                }
+
+                $parentIds = [];
+                foreach ($rows as $r)
+                {
+                    if ($r['parent_id'] !== null && (int) $r['parent_id'] > 0)
+                    {
+                        $parentIds[(int) $r['parent_id']] = true;
+                    }
+                }
+
+                foreach ($rows as &$r)
+                {
+                    $nid = (int) $r['id'];
+                    if (isset($parentIds[$nid]))
+                    {
+                        continue;
+                    }
+                    $info = $lancByNo[$nid] ?? ['acum' => 0.0, 'mes' => 0.0];
+                    $orc = (float) ($r['valor_orcado'] ?? 0);
+                    $r['valor_medido_acumulado'] = $info['acum'];
+                    $r['valor_medido_mes'] = $info['mes'];
+                    $r['competencia'] = $competencia;
+                    if ($orc > 0)
+                    {
+                        $r['progresso'] = round(min(999.99, ($info['acum'] / $orc) * 100.0), 2);
+                        $r['status'] = $r['progresso'] >= 99.95 ? 'concluido' : ($info['acum'] > 0 ? 'em_andamento' : 'nao_iniciado');
+                    }
+                }
+                unset($r);
+            }
+        }
+
+        return $this->json($rows);
+    }
+
+    /**
+     * Lista as competências mensais (YYYY-MM) disponíveis no banco de lançamentos de uma obra.
+     * Endpoint: GET /producao/competencias?obra_id=X
+     */
+    public function get_competencias()
+    {
+        $obraId = (int) ($this->request->get('obra_id') ?? 0);
+        if ($obraId <= 0)
+        {
+            return $this->json([]);
+        }
+
+        $comps = Model::query(
+            "SELECT DISTINCT competencia FROM producao_lancamentos WHERE obra_id = ? ORDER BY competencia DESC",
+            [$obraId]
+        )->fetchAll(PDO::FETCH_COLUMN);
+
+        return $this->json(array_values(array_filter($comps)));
     }
 
     /**
@@ -291,6 +369,7 @@ class Producao extends Controller
 
         $idsToDelete = $this->collectSubtreeIds($nodeId);
         $placeholders = implode(',', array_fill(0, count($idsToDelete), '?'));
+        Model::query("DELETE FROM producao_lancamentos WHERE no_id IN ($placeholders)", $idsToDelete);
         Model::query("DELETE FROM producao_nos WHERE id IN ($placeholders)", $idsToDelete);
 
         return $this->json([
@@ -381,11 +460,17 @@ class Producao extends Controller
         {
             $pdo->beginTransaction();
 
-            // No modo substituir, remove apenas os nós das categorias presentes na planilha
+            // No modo substituir, remove apenas os nós (e lançamentos vinculados) das categorias presentes na planilha
             if ($modo === 'substituir')
             {
                 $placeholders = implode(',', array_fill(0, count($categorias), '?'));
                 $paramsDel = array_merge([$obraId], $categorias);
+                $stmtDelLanc = $pdo->prepare(
+                    "DELETE FROM producao_lancamentos
+                     WHERE obra_id = ? AND no_id IN (SELECT id FROM producao_nos WHERE obra_id = ? AND categoria IN ({$placeholders}))"
+                );
+                $stmtDelLanc->execute(array_merge([$obraId, $obraId], $categorias));
+
                 $stmtDel = $pdo->prepare("DELETE FROM producao_nos WHERE obra_id = ? AND categoria IN ({$placeholders})");
                 $stmtDel->execute($paramsDel);
             }
@@ -396,6 +481,10 @@ class Producao extends Controller
                     status, progresso, valor_orcado, valor_medido_acumulado, valor_medido_mes,
                     competencia, ordem, observacoes
                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            );
+            $stmtInsLanc = $pdo->prepare(
+                "INSERT INTO producao_lancamentos (obra_id, no_id, competencia, valor_mes, percentual_mes, data_lancamento, responsavel, observacoes)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
             );
 
             foreach ($itens as $idx => $item)
@@ -481,7 +570,32 @@ class Producao extends Controller
                     $observacoes
                 ]);
 
-                $keyToId[$tempKey] = (int) $pdo->lastInsertId();
+                $newNoId = (int) $pdo->lastInsertId();
+                $keyToId[$tempKey] = $newNoId;
+
+                // Espelha os valores importados no banco de lançamentos (producao_lancamentos)
+                if (!$isParent && ($valorMedido > 0 || $valorMes > 0))
+                {
+                    $compVal = preg_match('/^\d{4}-\d{2}$/', $competencia) ? $competencia : date('Y-m');
+                    $saldoAnt = max(0.0, round($valorMedido - $valorMes, 2));
+                    if ($saldoAnt > 0)
+                    {
+                        $compAnt = date('Y-m', strtotime($compVal . '-01 -1 month'));
+                        $pctAnt = $valorOrcado > 0 ? round(($saldoAnt / $valorOrcado) * 100, 2) : 0.0;
+                        $stmtInsLanc->execute([$obraId, $newNoId, $compAnt, $saldoAnt, $pctAnt, $compAnt . '-28', 'Importação Planilha', 'Acumulado anterior importado']);
+                    }
+                    if ($valorMes > 0)
+                    {
+                        $pctMes = $valorOrcado > 0 ? round(($valorMes / $valorOrcado) * 100, 2) : 0.0;
+                        $stmtInsLanc->execute([$obraId, $newNoId, $compVal, $valorMes, $pctMes, $compVal . '-28', 'Importação Planilha', 'Produção mensal importada']);
+                    }
+                    elseif ($saldoAnt <= 0 && $valorMedido > 0)
+                    {
+                        $pctTot = $valorOrcado > 0 ? round(($valorMedido / $valorOrcado) * 100, 2) : 0.0;
+                        $stmtInsLanc->execute([$obraId, $newNoId, $compVal, $valorMedido, $pctTot, $compVal . '-28', 'Importação Planilha', 'Produção acumulada importada']);
+                    }
+                }
+
                 $inserted++;
             }
 

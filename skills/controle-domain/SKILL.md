@@ -11,11 +11,14 @@ description: Base schema, REST endpoints, frontend services (AppApi, AppDemoStor
   - `bases` (`codigo`, `nome`, `logo_path`, `ativo`)
   - `obras` (`base_id`, `nome`, `coordenador`, `gerente`, `meta_percentual`, `ativo`)
   - `producao_nos` (`obra_id`, `categoria`, `parent_id`, `codigo`, `codigo_composicao`, `nome`, `unidade`, `status`, `progresso`, `valor_orcado`, `valor_medido_acumulado`, `valor_medido_mes`, `competencia`, `ordem`, `observacoes`)
+  - `producao_lancamentos` (`obra_id`, `no_id`, `competencia`, `valor_mes`, `percentual_mes`, `data_lancamento`, `responsavel`, `observacoes`) — banco histórico mês a mês que alimenta `producao_nos` e as telas Consolidado, Habitação e Infra.
 - REST endpoints:
   - `GET/POST/PUT/DELETE /bases`
   - `GET/POST/PUT/DELETE /obras`
-  - `GET/POST/PUT/DELETE /producao` (suporta `obra_id` e `categoria=todas|habitacao|infra`)
+  - `GET/POST/PUT/DELETE /producao` (suporta `obra_id`, `categoria=todas|habitacao|infra` e `competencia=YYYY-MM`)
+  - `GET /producao/competencias`
   - `POST /producao/importar` (importação transacional em lote de planilhas Excel/CSV com hierarquia `temp_key`/`parent_key` sem dupla contagem)
+  - `GET/POST/PUT/DELETE /lancamentos`, `GET /lancamentos/grade`, `GET /lancamentos/resumo`, `POST /lancamentos/lote`, `POST /lancamentos/excluir_competencia`
   - `GET /dashboard`
 
 ## Frontend Services

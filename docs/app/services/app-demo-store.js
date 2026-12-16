@@ -119,6 +119,108 @@ class AppDemoStore
         return mudou;
     }
 
+    /**
+     * Gera histórico mensal inicial (2026-09, 2026-10, 2026-11) compatível com os nós folha demo.
+     */
+    static buildDefaultLancamentos(producaoNos, seqObj)
+    {
+        let parentIds = {};
+        producaoNos.forEach(function(n)
+        {
+            if (n.parent_id) { parentIds[Number(n.parent_id)] = true; }
+        });
+
+        let subtrair = function(comp, meses)
+        {
+            let parts = String(comp || '2026-11').split('-');
+            let ano = parseInt(parts[0], 10) || 2026;
+            let mes = parseInt(parts[1], 10) || 11;
+            let total = (ano * 12 + (mes - 1)) - meses;
+            let nAno = Math.floor(total / 12);
+            let nMes = (total % 12) + 1;
+            return String(nAno).padStart(4, '0') + '-' + String(nMes).padStart(2, '0');
+        };
+
+        let lancs = [];
+        producaoNos.forEach(function(n)
+        {
+            if (parentIds[Number(n.id)]) { return; }
+            let orc = Number(n.valor_orcado || 0);
+            let acum = Number(n.valor_medido_acumulado || 0);
+            let mesAtual = Number(n.valor_medido_mes || 0);
+            if (acum <= 0 && mesAtual <= 0) { return; }
+
+            let compAtual = n.competencia || '2026-11';
+            let compM1 = subtrair(compAtual, 1);
+            let compM2 = subtrair(compAtual, 2);
+            let saldoAnt = Math.max(0, Math.round((acum - mesAtual) * 100) / 100);
+            let valM2 = Math.round(saldoAnt * 0.45 * 100) / 100;
+            let valM1 = Math.round((saldoAnt - valM2) * 100) / 100;
+
+            let push = function(comp, val, obs)
+            {
+                if (val <= 0) { return; }
+                lancs.push({
+                    id: seqObj.producao_lancamentos++,
+                    obra_id: Number(n.obra_id),
+                    no_id: Number(n.id),
+                    competencia: comp,
+                    valor_mes: val,
+                    percentual_mes: orc > 0 ? Math.round((val / orc) * 10000) / 100 : 0,
+                    data_lancamento: comp + '-28',
+                    responsavel: 'Sistema (Base Inicial)',
+                    observacoes: obs,
+                    updated_at: comp + '-28 18:00:00'
+                });
+            };
+
+            push(compM2, valM2, 'Medição histórica inicial');
+            push(compM1, valM1, 'Medição histórica inicial');
+            push(compAtual, mesAtual, 'Medição da competência atual');
+        });
+
+        return lancs;
+    }
+
+    /**
+     * Recalcula producao_nos a partir de producao_lancamentos no banco demo.
+     */
+    static syncDemoNodesFromLancamentos(db, obraId, noIds)
+    {
+        let lancsObra = (db.producao_lancamentos || []).filter(function(l) { return Number(l.obra_id) === Number(obraId); });
+        let ultimaComp = '';
+        lancsObra.forEach(function(l)
+        {
+            if (l.competencia > ultimaComp) { ultimaComp = l.competencia; }
+        });
+
+        noIds.forEach(function(nid)
+        {
+            let no = db.producao_nos.find(function(n) { return Number(n.id) === Number(nid); });
+            if (!no) { return; }
+            let lancsNo = lancsObra.filter(function(l) { return Number(l.no_id) === Number(nid); });
+            let soma = 0;
+            let valUlt = 0;
+            lancsNo.forEach(function(l)
+            {
+                soma += Number(l.valor_mes || 0);
+                if (l.competencia === ultimaComp) { valUlt += Number(l.valor_mes || 0); }
+            });
+            soma = Math.round(soma * 100) / 100;
+            valUlt = Math.round(valUlt * 100) / 100;
+            let orc = Number(no.valor_orcado || 0);
+            let prog = orc > 0 ? Math.min(999.99, Math.round((soma / orc) * 10000) / 100) : 0;
+
+            no.valor_medido_acumulado = soma;
+            no.valor_medido_mes = valUlt;
+            no.competencia = ultimaComp || '2026-11';
+            no.progresso = prog;
+            if (prog >= 99.95) { no.status = 'concluido'; }
+            else if (soma > 0 && no.status !== 'atrasado') { no.status = 'em_andamento'; }
+            else if (soma <= 0 && no.status !== 'atrasado') { no.status = 'nao_iniciado'; }
+        });
+    }
+
     static ensureDb()
     {
         let raw = localStorage.getItem(AppDemoStore.STORAGE_KEY);
@@ -131,8 +233,13 @@ class AppDemoStore
                 {
                     if (!parsed.seq)
                     {
-                        parsed.seq = { bases: parsed.bases.length + 1, obras: parsed.obras.length + 1, producao_nos: 1 };
+                        parsed.seq = { bases: parsed.bases.length + 1, obras: parsed.obras.length + 1, producao_nos: 1, producao_lancamentos: 1 };
                     }
+                    if (!parsed.seq.producao_lancamentos)
+                    {
+                        parsed.seq.producao_lancamentos = 1;
+                    }
+                    let dirty = false;
                     if (!Array.isArray(parsed.producao_nos))
                     {
                         parsed.seq.producao_nos = parsed.seq.producao_nos || 1;
@@ -143,9 +250,18 @@ class AppDemoStore
                                 AppDemoStore.buildDefaultProducaoNos(o.id, parsed.seq)
                             );
                         });
-                        AppDemoStore.saveDb(parsed);
+                        dirty = true;
                     }
                     else if (AppDemoStore.upgradeLegacyProducaoNos(parsed.producao_nos))
+                    {
+                        dirty = true;
+                    }
+                    if (!Array.isArray(parsed.producao_lancamentos))
+                    {
+                        parsed.producao_lancamentos = AppDemoStore.buildDefaultLancamentos(parsed.producao_nos, parsed.seq);
+                        dirty = true;
+                    }
+                    if (dirty)
                     {
                         AppDemoStore.saveDb(parsed);
                     }
@@ -155,7 +271,7 @@ class AppDemoStore
             catch (e) {}
         }
 
-        let seq = { bases: 3, obras: 5, producao_nos: 1 };
+        let seq = { bases: 3, obras: 5, producao_nos: 1, producao_lancamentos: 1 };
         let obras = [
             { id: 1, base_id: 1, nome: 'Morada do Sol', coordenador: 'Carlos Alexandre Azevedo Genovez', gerente: 'Gerente Morada do Sol', meta_percentual: 95, ativo: 1 },
             { id: 2, base_id: 1, nome: 'Parque Pontal', coordenador: 'Carlos Alexandre Azevedo Genovez', gerente: 'Gerente Parque Pontal', meta_percentual: 95, ativo: 1 },
@@ -168,6 +284,7 @@ class AppDemoStore
         {
             producaoNos = producaoNos.concat(AppDemoStore.buildDefaultProducaoNos(o.id, seq));
         });
+        let producaoLancamentos = AppDemoStore.buildDefaultLancamentos(producaoNos, seq);
 
         let db = {
             seq: seq,
@@ -176,7 +293,8 @@ class AppDemoStore
                 { id: 2, codigo: 'IGN', nome: 'Base IGN', logo_path: 'templates/leanapp/img/bases/logo-ign.svg', ativo: 1 }
             ],
             obras: obras,
-            producao_nos: producaoNos
+            producao_nos: producaoNos,
+            producao_lancamentos: producaoLancamentos
         };
 
         AppDemoStore.saveDb(db);
@@ -439,6 +557,17 @@ class AppDemoStore
                 };
             }
 
+            if (m === 'GET' && subAction === 'competencias')
+            {
+                let obraId = Number((data && data.obra_id) || 0);
+                let set = {};
+                (db.producao_lancamentos || []).forEach(function(l)
+                {
+                    if (Number(l.obra_id) === obraId && l.competencia) { set[l.competencia] = true; }
+                });
+                return Object.keys(set).sort().reverse();
+            }
+
             if (m === 'GET')
             {
                 if (id)
@@ -447,7 +576,7 @@ class AppDemoStore
                     if (!found) { throw new Error('Item de produção não encontrado.'); }
                     return found;
                 }
-                let list = db.producao_nos.slice();
+                let list = db.producao_nos.map(function(n) { return Object.assign({}, n); });
                 if (data && data.obra_id !== undefined && data.obra_id !== '')
                 {
                     list = list.filter(function(n) { return Number(n.obra_id) === Number(data.obra_id); });
@@ -455,6 +584,41 @@ class AppDemoStore
                 if (data && data.categoria && String(data.categoria).toLowerCase() !== 'todas')
                 {
                     list = list.filter(function(n) { return n.categoria === String(data.categoria).toLowerCase(); });
+                }
+                if (data && data.competencia && /^\d{4}-\d{2}$/.test(String(data.competencia)) && data.obra_id)
+                {
+                    let compAlvo = String(data.competencia);
+                    let lancsObra = (db.producao_lancamentos || []).filter(function(l) { return Number(l.obra_id) === Number(data.obra_id); });
+                    if (lancsObra.length)
+                    {
+                        let parentIds = {};
+                        list.forEach(function(n) { if (n.parent_id) { parentIds[Number(n.parent_id)] = true; } });
+                        list.forEach(function(n)
+                        {
+                            if (parentIds[Number(n.id)]) { return; }
+                            let acum = 0;
+                            let mes = 0;
+                            lancsObra.forEach(function(l)
+                            {
+                                if (Number(l.no_id) === Number(n.id))
+                                {
+                                    if (l.competencia <= compAlvo) { acum += Number(l.valor_mes || 0); }
+                                    if (l.competencia === compAlvo) { mes += Number(l.valor_mes || 0); }
+                                }
+                            });
+                            acum = Math.round(acum * 100) / 100;
+                            mes = Math.round(mes * 100) / 100;
+                            let orc = Number(n.valor_orcado || 0);
+                            n.valor_medido_acumulado = acum;
+                            n.valor_medido_mes = mes;
+                            n.competencia = compAlvo;
+                            if (orc > 0)
+                            {
+                                n.progresso = Math.min(999.99, Math.round((acum / orc) * 10000) / 100);
+                                n.status = n.progresso >= 99.95 ? 'concluido' : (acum > 0 ? 'em_andamento' : 'nao_iniciado');
+                            }
+                        });
+                    }
                 }
                 list.sort(function(a, b)
                 {
@@ -547,8 +711,293 @@ class AppDemoStore
                     });
                 }
                 db.producao_nos = db.producao_nos.filter(function(n) { return ids.indexOf(Number(n.id)) === -1; });
+                db.producao_lancamentos = (db.producao_lancamentos || []).filter(function(l) { return ids.indexOf(Number(l.no_id)) === -1; });
                 AppDemoStore.saveDb(db);
                 return { message: 'Item removido com sucesso.', deleted_count: ids.length };
+            }
+        }
+
+        if (resource === 'lancamentos')
+        {
+            let subAction = parts[1] ? String(parts[1]).toLowerCase() : '';
+            let findFrente = function(obraId, noId)
+            {
+                let nosObra = db.producao_nos.filter(function(n) { return Number(n.obra_id) === Number(obraId); });
+                let byId = {};
+                nosObra.forEach(function(n) { byId[Number(n.id)] = n; });
+                let cur = byId[Number(noId)];
+                let g = 0;
+                while (cur && cur.parent_id && byId[Number(cur.parent_id)] && g < 25)
+                {
+                    cur = byId[Number(cur.parent_id)];
+                    g++;
+                }
+                return cur || null;
+            };
+
+            if (m === 'GET' && subAction === 'grade')
+            {
+                let obraId = Number((data && data.obra_id) || 0);
+                let comp = String((data && data.competencia) || '2026-11');
+                let cat = String((data && data.categoria) || '').toLowerCase();
+                let nosObra = db.producao_nos.filter(function(n) { return Number(n.obra_id) === obraId; });
+                let parentIds = {};
+                nosObra.forEach(function(n) { if (n.parent_id) { parentIds[Number(n.parent_id)] = true; } });
+                let lancsObra = (db.producao_lancamentos || []).filter(function(l) { return Number(l.obra_id) === obraId; });
+
+                let itens = [];
+                nosObra.forEach(function(n)
+                {
+                    if (parentIds[Number(n.id)]) { return; }
+                    if (cat && cat !== 'todas' && n.categoria !== cat) { return; }
+                    let ant = 0;
+                    let post = 0;
+                    let atual = null;
+                    lancsObra.forEach(function(l)
+                    {
+                        if (Number(l.no_id) !== Number(n.id)) { return; }
+                        if (l.competencia < comp) { ant += Number(l.valor_mes || 0); }
+                        else if (l.competencia === comp) { atual = l; }
+                        else { post += Number(l.valor_mes || 0); }
+                    });
+                    let f = findFrente(obraId, n.id);
+                    itens.push({
+                        no_id: n.id,
+                        obra_id: obraId,
+                        categoria: n.categoria,
+                        frente_id: f ? f.id : null,
+                        frente_codigo: f ? (f.codigo || '') : '',
+                        frente_nome: f ? f.nome : '',
+                        codigo: n.codigo || '',
+                        codigo_composicao: n.codigo_composicao || '',
+                        nome: n.nome,
+                        unidade: n.unidade || '',
+                        valor_orcado: Number(n.valor_orcado || 0),
+                        acumulado_anterior: Math.round(ant * 100) / 100,
+                        acumulado_posterior: Math.round(post * 100) / 100,
+                        lancamento_id: atual ? atual.id : null,
+                        valor_mes: atual ? Number(atual.valor_mes || 0) : 0,
+                        data_lancamento: atual ? (atual.data_lancamento || '') : '',
+                        responsavel: atual ? (atual.responsavel || '') : '',
+                        observacoes: atual ? (atual.observacoes || '') : ''
+                    });
+                });
+                return { obra_id: obraId, competencia: comp, itens: itens };
+            }
+
+            if (m === 'GET' && subAction === 'resumo')
+            {
+                let obraId = Number((data && data.obra_id) || 0);
+                let nosObra = db.producao_nos.filter(function(n) { return Number(n.obra_id) === obraId; });
+                let parentIds = {};
+                let byId = {};
+                nosObra.forEach(function(n)
+                {
+                    byId[Number(n.id)] = n;
+                    if (n.parent_id) { parentIds[Number(n.parent_id)] = true; }
+                });
+
+                let orcHab = 0;
+                let orcInf = 0;
+                nosObra.forEach(function(n)
+                {
+                    if (parentIds[Number(n.id)]) { return; }
+                    if (n.categoria === 'infra') { orcInf += Number(n.valor_orcado || 0); }
+                    else { orcHab += Number(n.valor_orcado || 0); }
+                });
+                let orcTotal = orcHab + orcInf;
+
+                let porMes = {};
+                (db.producao_lancamentos || []).forEach(function(l)
+                {
+                    if (Number(l.obra_id) !== obraId) { return; }
+                    let no = byId[Number(l.no_id)];
+                    if (!no) { return; }
+                    if (!porMes[l.competencia])
+                    {
+                        porMes[l.competencia] = { competencia: l.competencia, hab_mes: 0, inf_mes: 0, total_mes: 0, qtd_lancamentos: 0 };
+                    }
+                    let val = Number(l.valor_mes || 0);
+                    if (no.categoria === 'infra') { porMes[l.competencia].inf_mes += val; }
+                    else { porMes[l.competencia].hab_mes += val; }
+                    porMes[l.competencia].total_mes = porMes[l.competencia].hab_mes + porMes[l.competencia].inf_mes;
+                    porMes[l.competencia].qtd_lancamentos++;
+                });
+
+                let comps = Object.keys(porMes).sort();
+                let acumHab = 0;
+                let acumInf = 0;
+                let serie = [];
+                let melhor = null;
+                comps.forEach(function(c)
+                {
+                    let it = porMes[c];
+                    it.hab_mes = Math.round(it.hab_mes * 100) / 100;
+                    it.inf_mes = Math.round(it.inf_mes * 100) / 100;
+                    it.total_mes = Math.round(it.total_mes * 100) / 100;
+                    acumHab = Math.round((acumHab + it.hab_mes) * 100) / 100;
+                    acumInf = Math.round((acumInf + it.inf_mes) * 100) / 100;
+                    let acumTot = Math.round((acumHab + acumInf) * 100) / 100;
+                    it.hab_acumulado = acumHab;
+                    it.inf_acumulado = acumInf;
+                    it.total_acumulado = acumTot;
+                    it.pct_hab = orcHab > 0 ? Math.round((acumHab / orcHab) * 10000) / 100 : 0;
+                    it.pct_inf = orcInf > 0 ? Math.round((acumInf / orcInf) * 10000) / 100 : 0;
+                    it.pct_acumulado = orcTotal > 0 ? Math.round((acumTot / orcTotal) * 10000) / 100 : 0;
+                    it.pct_mes = orcTotal > 0 ? Math.round((it.total_mes / orcTotal) * 10000) / 100 : 0;
+                    if (!melhor || it.total_mes > melhor.total_mes) { melhor = it; }
+                    serie.push(it);
+                });
+
+                let acumFinal = serie.length ? serie[serie.length - 1].total_acumulado : 0;
+                return {
+                    obra_id: obraId,
+                    orcado_total: Math.round(orcTotal * 100) / 100,
+                    orcado_habitacao: Math.round(orcHab * 100) / 100,
+                    orcado_infra: Math.round(orcInf * 100) / 100,
+                    kpis: {
+                        total_competencias: serie.length,
+                        acumulado_total: acumFinal,
+                        pct_acumulado: orcTotal > 0 ? Math.round((acumFinal / orcTotal) * 10000) / 100 : 0,
+                        media_mensal: serie.length ? Math.round((acumFinal / serie.length) * 100) / 100 : 0,
+                        ultimo_mes: serie.length ? serie[serie.length - 1] : null,
+                        melhor_mes: melhor
+                    },
+                    competencias: serie
+                };
+            }
+
+            if (m === 'GET')
+            {
+                let list = (db.producao_lancamentos || []).slice();
+                if (data && data.obra_id) { list = list.filter(function(l) { return Number(l.obra_id) === Number(data.obra_id); }); }
+                if (data && data.competencia && data.competencia !== 'todas') { list = list.filter(function(l) { return l.competencia === String(data.competencia); }); }
+                let enriched = list.map(function(l)
+                {
+                    let no = db.producao_nos.find(function(n) { return Number(n.id) === Number(l.no_id); });
+                    if (!no) { return null; }
+                    if (data && data.categoria && data.categoria !== 'todas' && no.categoria !== String(data.categoria).toLowerCase()) { return null; }
+                    let f = findFrente(l.obra_id, l.no_id);
+                    return Object.assign({}, l, {
+                        codigo: no.codigo || '',
+                        codigo_composicao: no.codigo_composicao || '',
+                        item_nome: no.nome,
+                        categoria: no.categoria,
+                        unidade: no.unidade || '',
+                        valor_orcado: Number(no.valor_orcado || 0),
+                        frente_id: f ? f.id : null,
+                        frente_codigo: f ? (f.codigo || '') : '',
+                        frente_nome: f ? f.nome : ''
+                    });
+                }).filter(Boolean);
+                enriched.sort(function(a, b) { return b.competencia.localeCompare(a.competencia) || (b.id - a.id); });
+                return enriched;
+            }
+
+            if (m === 'POST' && subAction === 'lote')
+            {
+                let obraId = Number((data && data.obra_id) || 0);
+                let comp = String((data && data.competencia) || '2026-11');
+                let dataLanc = String((data && data.data_lancamento) || comp + '-28');
+                let resp = String((data && data.responsavel) || '');
+                let itens = Array.isArray(data && data.itens) ? data.itens : [];
+                let afetados = [];
+                let salvos = 0;
+                let removidos = 0;
+
+                itens.forEach(function(it)
+                {
+                    let noId = Number(it.no_id || 0);
+                    let no = db.producao_nos.find(function(n) { return Number(n.id) === noId; });
+                    if (!no) { return; }
+                    let val = Math.max(0, Math.round(Number(it.valor_mes || 0) * 100) / 100);
+                    let obs = String(it.observacoes || '').trim();
+                    let idx = db.producao_lancamentos.findIndex(function(l)
+                    {
+                        return Number(l.obra_id) === obraId && Number(l.no_id) === noId && l.competencia === comp;
+                    });
+                    if (val <= 0 && !obs)
+                    {
+                        if (idx >= 0)
+                        {
+                            db.producao_lancamentos.splice(idx, 1);
+                            removidos++;
+                            afetados.push(noId);
+                        }
+                        return;
+                    }
+                    let orc = Number(no.valor_orcado || 0);
+                    let pct = orc > 0 ? Math.round((val / orc) * 10000) / 100 : 0;
+                    if (idx >= 0)
+                    {
+                        db.producao_lancamentos[idx] = Object.assign({}, db.producao_lancamentos[idx], {
+                            valor_mes: val, percentual_mes: pct, data_lancamento: dataLanc,
+                            responsavel: it.responsavel || resp, observacoes: obs
+                        });
+                    }
+                    else
+                    {
+                        db.producao_lancamentos.push({
+                            id: db.seq.producao_lancamentos++,
+                            obra_id: obraId, no_id: noId, competencia: comp,
+                            valor_mes: val, percentual_mes: pct, data_lancamento: dataLanc,
+                            responsavel: it.responsavel || resp, observacoes: obs
+                        });
+                    }
+                    salvos++;
+                    afetados.push(noId);
+                });
+
+                AppDemoStore.syncDemoNodesFromLancamentos(db, obraId, afetados);
+                AppDemoStore.saveDb(db);
+                return { message: 'Lançamentos da competência ' + comp + ' salvos (' + salvos + ' gravado(s)) e painéis atualizados!', salvos: salvos, removidos: removidos };
+            }
+
+            if (m === 'POST' && subAction === 'excluir_competencia')
+            {
+                let obraId = Number((data && data.obra_id) || 0);
+                let comp = String((data && data.competencia) || '');
+                let afetados = [];
+                db.producao_lancamentos = (db.producao_lancamentos || []).filter(function(l)
+                {
+                    if (Number(l.obra_id) === obraId && l.competencia === comp)
+                    {
+                        afetados.push(Number(l.no_id));
+                        return false;
+                    }
+                    return true;
+                });
+                AppDemoStore.syncDemoNodesFromLancamentos(db, obraId, afetados);
+                AppDemoStore.saveDb(db);
+                return { message: 'Competência ' + comp + ' removida e acumulados recalculados.' };
+            }
+
+            if (m === 'PUT' && id)
+            {
+                let idx = (db.producao_lancamentos || []).findIndex(function(l) { return Number(l.id) === id; });
+                if (idx < 0) { throw new Error('Lançamento não encontrado.'); }
+                let atual = db.producao_lancamentos[idx];
+                let val = data && data.valor_mes !== undefined ? Math.max(0, Number(data.valor_mes)) : atual.valor_mes;
+                db.producao_lancamentos[idx] = Object.assign({}, atual, {
+                    competencia: (data && data.competencia) || atual.competencia,
+                    valor_mes: val,
+                    data_lancamento: (data && data.data_lancamento !== undefined) ? data.data_lancamento : atual.data_lancamento,
+                    responsavel: (data && data.responsavel !== undefined) ? data.responsavel : atual.responsavel,
+                    observacoes: (data && data.observacoes !== undefined) ? data.observacoes : atual.observacoes
+                });
+                AppDemoStore.syncDemoNodesFromLancamentos(db, atual.obra_id, [atual.no_id]);
+                AppDemoStore.saveDb(db);
+                return { message: 'Lançamento atualizado e painéis sincronizados!', data: db.producao_lancamentos[idx] };
+            }
+
+            if (m === 'DELETE' && id)
+            {
+                let atual = (db.producao_lancamentos || []).find(function(l) { return Number(l.id) === id; });
+                if (!atual) { throw new Error('Lançamento não encontrado.'); }
+                db.producao_lancamentos = db.producao_lancamentos.filter(function(l) { return Number(l.id) !== id; });
+                AppDemoStore.syncDemoNodesFromLancamentos(db, atual.obra_id, [atual.no_id]);
+                AppDemoStore.saveDb(db);
+                return { message: 'Lançamento excluído e acumulado recalculado com sucesso.' };
             }
         }
 

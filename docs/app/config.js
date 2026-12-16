@@ -24,7 +24,9 @@ const KoreConfig = {
             children: [
                 { title: 'Consolidado', url: '#/producao/todas', icon: 'bi-grid-1x2-fill' },
                 { title: 'Habitação', url: '#/producao/habitacao', icon: 'bi-house-door-fill' },
-                { title: 'Infra', url: '#/producao/infra', icon: 'bi-signpost-split-fill' }
+                { title: 'Infra', url: '#/producao/infra', icon: 'bi-signpost-split-fill' },
+                { title: 'Lançamento de Produção', url: '#/producao/lancamento', icon: 'bi-pencil-square' },
+                { title: 'Produção Lançada', url: '#/producao/lancada', icon: 'bi-calendar2-range-fill' }
             ]
         },
         { title: 'Bases e Obras', url: '#/obras', icon: 'bi-building' }

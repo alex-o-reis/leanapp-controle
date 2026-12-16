@@ -12,6 +12,7 @@
 class ProducaoView extends View
 {
     static ultimaObraId = null;
+    static ultimaCompetenciaFiltro = '';
     static ocultarValores = false;
 
     constructor(params = {})
@@ -21,6 +22,8 @@ class ProducaoView extends View
         this.categoria = (cat === 'habitacao' || cat === 'infra') ? cat : 'todas';
         this.obras = [];
         this.obraIdSelecionada = null;
+        this.competenciasDisponiveis = [];
+        this.competenciaSelecionada = ProducaoView.ultimaCompetenciaFiltro || '';
         this.todosNos = [];
         this.selectedNodeId = null;
         this.panelAberto = true;
@@ -101,6 +104,10 @@ class ProducaoView extends View
      */
     getCompetenciaAtual()
     {
+        if (this.competenciaSelecionada)
+        {
+            return this.competenciaSelecionada;
+        }
         let nosEscopo = this.getNosEscopo();
         for (let i = 0; i < nosEscopo.length; i++)
         {
@@ -202,7 +209,9 @@ class ProducaoView extends View
                 UI.span('small fw-semibold text-muted d-none d-sm-inline', 'Obra:') +
                 r.nativeSelect('producao-obra-select', '', [{ value: '', text: 'Carregando obras...' }], false, 'form-select-sm producao-obra-select')
             ) +
-            UI.span('producao-comp-pill', UI.icon('bi-calendar3') + UI.span('', 'Base · —', { id: 'producao-comp-label' })) +
+            UI.div('d-flex align-items-center gap-1',
+                r.nativeSelect('producao-comp-select', '', [{ value: '', text: 'Base · Atual' }], false, 'form-select-sm w-auto producao-comp-select')
+            ) +
             scopeSwitcher +
             UI.button(
                 'btn-toggle-privacidade',
@@ -415,11 +424,22 @@ class ProducaoView extends View
             {
                 self.obraIdSelecionada = novaObra;
                 ProducaoView.ultimaObraId = novaObra;
+                self.competenciaSelecionada = '';
+                ProducaoView.ultimaCompetenciaFiltro = '';
                 self.selectedNodeId = null;
                 self.filtroFrenteId = '';
                 self.limiteTarefas = 15;
                 self.carregarProducao();
             }
+        });
+
+        // Troca de competência (mês/ano) alimentada pelo banco producao_lancamentos
+        jQuery(document).on('change.producaoView', '#producao-comp-select', function()
+        {
+            let comp = String(jQuery(this).val() || '');
+            self.competenciaSelecionada = comp;
+            ProducaoView.ultimaCompetenciaFiltro = comp;
+            self.carregarProducao();
         });
 
         // Troca de escopo segmentado (Todas as abas | Habitação | Infra)
@@ -929,10 +949,37 @@ class ProducaoView extends View
 
         try
         {
-            let lista = await AppApi.get('producao', { obra_id: this.obraIdSelecionada });
+            let comps = await AppApi.get('producao/competencias', { obra_id: this.obraIdSelecionada });
+            this.competenciasDisponiveis = Array.isArray(comps) ? comps : [];
+
+            if (this.competenciaSelecionada && this.competenciasDisponiveis.indexOf(this.competenciaSelecionada) === -1)
+            {
+                this.competenciaSelecionada = '';
+                ProducaoView.ultimaCompetenciaFiltro = '';
+            }
+
+            let params = { obra_id: this.obraIdSelecionada };
+            if (this.competenciaSelecionada)
+            {
+                params.competencia = this.competenciaSelecionada;
+            }
+            let lista = await AppApi.get('producao', params);
             this.todosNos = Array.isArray(lista) ? lista : [];
 
+            // Popula seletor de competência com todos os meses lançados
+            let compOpts = [UI.element('option', { value: '' }, 'Base · Acumulado Atual')];
             let self = this;
+            this.competenciasDisponiveis.forEach(function(c)
+            {
+                let attrs = { value: c };
+                if (self.competenciaSelecionada === c)
+                {
+                    attrs.selected = 'selected';
+                }
+                compOpts.push(UI.element('option', attrs, 'Base · ' + AppApi.formatCompetencia(c)));
+            });
+            jQuery('#producao-comp-select').html(compOpts.join(''));
+
             this.todosNos.forEach(function(n)
             {
                 let key = String(n.id);
@@ -951,9 +998,6 @@ class ProducaoView extends View
                 let primeiro = raizes[0] || nosEscopo[0] || null;
                 this.selectedNodeId = primeiro ? Number(primeiro.id) : null;
             }
-
-            let comp = this.getCompetenciaAtual();
-            jQuery('#producao-comp-label').text('Base · ' + AppApi.formatCompetencia(comp));
 
             this.renderPrintChrome();
             this.renderKpis();
@@ -1741,6 +1785,7 @@ class ProducaoView extends View
             UI.button('', UI.icon('bi-pencil', 'me-1') + 'Editar', 'btn-outline-secondary btn-sm btn-editar-no no-print', { 'data-id': String(node.id) }) +
             UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-excluir-no no-print', { 'data-id': String(node.id), title: 'Excluir item' });
 
+        let compExibida = this.competenciaSelecionada || node.competencia;
         // Metadados e badges principais
         let badgesHtml = UI.div(
             'd-flex align-items-center flex-wrap gap-2 mb-3',
@@ -1750,7 +1795,7 @@ class ProducaoView extends View
             (node.unidade ? r.statusBadge('Unid.: ' + AppApi.esc(node.unidade), 'secondary') : '') +
             r.statusBadge(stMeta.label, stMeta.tone) +
             (temFilhos ? r.statusBadge(filhos.length + ' subitem(ns)', 'primary') : r.statusBadge('Atividade final', 'secondary')) +
-            (node.competencia ? r.statusBadge('Base ' + AppApi.formatCompetencia(node.competencia), 'navy') : '')
+            (compExibida ? r.statusBadge('Base ' + AppApi.formatCompetencia(compExibida), 'navy') : '')
         );
 
         // Resumo financeiro do nó selecionado (4 mini cartões sensíveis ao modo privacidade)
