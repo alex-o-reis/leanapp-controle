@@ -246,9 +246,55 @@ class AppApi
     }
 
     /**
-     * Exporta um conjunto de linhas para arquivo CSV (UTF-8 com BOM para abrir acentos corretamente no Excel).
+     * Salva um Blob permitindo ao usuário escolher qualquer pasta (File System Access API),
+     * com fallback automático para download padrão do navegador quando não suportado.
+     * Retorna 'saved', 'downloaded' ou 'cancelled'.
      */
-    static exportCsv(filename, headers, rows)
+    static async saveBlobToFolder(blob, suggestedName, fileTypes = null)
+    {
+        if (typeof window.showSaveFilePicker === 'function')
+        {
+            try
+            {
+                let pickerOpts = {
+                    suggestedName: suggestedName || 'arquivo'
+                };
+                if (Array.isArray(fileTypes) && fileTypes.length)
+                {
+                    pickerOpts.types = fileTypes;
+                }
+                let handle = await window.showSaveFilePicker(pickerOpts);
+                let writable = await handle.createWritable();
+                await writable.write(blob);
+                await writable.close();
+                return 'saved';
+            }
+            catch (err)
+            {
+                if (err && err.name === 'AbortError')
+                {
+                    return 'cancelled';
+                }
+                // Em caso de bloqueio de contexto (ex.: iframe sem permissão), cai no fallback padrão
+            }
+        }
+
+        let url = URL.createObjectURL(blob);
+        let link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', suggestedName || 'arquivo');
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+        return 'downloaded';
+    }
+
+    /**
+     * Exporta um conjunto de linhas para arquivo CSV (UTF-8 com BOM),
+     * permitindo escolher a pasta de destino quando suportado pelo navegador.
+     */
+    static async exportCsv(filename, headers, rows)
     {
         let escapeCell = function(val)
         {
@@ -265,14 +311,12 @@ class AppApi
             lines.push(r.map(escapeCell).join(';'));
         });
         let blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-        let url = URL.createObjectURL(blob);
-        let link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', filename || 'exportacao.csv');
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+        return await AppApi.saveBlobToFolder(blob, filename || 'exportacao.csv', [
+            {
+                description: 'Planilha CSV (*.csv)',
+                accept: { 'text/csv': ['.csv'] }
+            }
+        ]);
     }
 
     /**

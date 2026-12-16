@@ -1,7 +1,12 @@
 /**
- * ProducaoImportService — Leitura inteligente de planilhas de medição (.xlsx, .xls, .csv)
- * com detecção automática de colunas, reconstrução de hierarquia WBS (ou por Frente),
- * proteção contra dupla contagem em linhas de subtotal e geração de planilha modelo.
+ * ProducaoImportService — Leitura e exportação Excel (.xlsx/.xls) e CSV do módulo Produção.
+ *
+ * Recursos:
+ *  - Exportação Excel (.xlsx) multi-aba (Resumo, Habitação, Infra) com seleção de qualquer pasta
+ *    via File System Access API (AppApi.saveBlobToFolder).
+ *  - Leitura inteligente de planilhas de medição com suporte a cabeçalhos de 1 ou 2 linhas
+ *    (mesclados), exclusão automática de colunas de quantidade/preço unitário nos campos R$,
+ *    reconstrução de hierarquia WBS/Frente e proteção contra dupla contagem em subtotais.
  */
 class ProducaoImportService
 {
@@ -14,7 +19,7 @@ class ProducaoImportService
             .normalize('NFD')
             .replace(/[\u0300-\u036f]/g, '')
             .toLowerCase()
-            .replace(/[^a-z0-9%]+/g, ' ')
+            .replace(/[^a-z0-9%$]+/g, ' ')
             .trim();
     }
 
@@ -59,7 +64,6 @@ class ProducaoImportService
         }
         if (clean.indexOf(',') !== -1 && clean.indexOf('.') !== -1)
         {
-            // Se a vírgula vem depois do ponto, formato pt-BR (1.234,56)
             if (clean.lastIndexOf(',') > clean.lastIndexOf('.'))
             {
                 clean = clean.replace(/\./g, '').replace(',', '.');
@@ -97,64 +101,244 @@ class ProducaoImportService
     }
 
     /**
-     * Mapeia o índice das colunas conhecidas a partir de uma linha de cabeçalho.
+     * Verifica se um cabeçalho se refere a quantidade, preço unitário ou percentual
+     * (para nunca confundir Qtde Medida com Valor Medido em R$).
      */
-    static mapHeaders(headerRow)
+    static isQuantityOrUnitHeader(normHeader)
     {
-        let map = {};
-        let matchers = [
-            { key: 'aba',         patterns: ['aba', 'categoria', 'arvore', 'origem'] },
-            { key: 'frente',      patterns: ['frente', 'grupo', 'disciplina', 'macro'] },
-            { key: 'composicao',  patterns: ['composicao', 'cod composicao', 'codigo composicao', 'insumo', 'cod comp'] },
-            { key: 'codigo',      patterns: ['codigo wbs', 'wbs', 'eap', 'item', 'codigo', 'cod'] },
-            { key: 'nome',        patterns: ['descricao', 'nome', 'tarefa', 'atividade', 'servico', 'discriminacao', 'etapa', 'titulo'] },
-            { key: 'unidade',     patterns: ['unidade', 'unid', 'und', 'un'] },
-            { key: 'medido',      patterns: ['medido ate a data', 'medido acumulado', 'valor medido', 'producao acumulada', 'medido acum', 'acumulado', 'medido', 'realizado'] },
-            { key: 'orcado',      patterns: ['valor orcado', 'orcado atualizado', 'valor atualizado', 'total orcado', 'orcamento', 'orcado', 'previsto', 'valor previsto'] },
-            { key: 'mes',         patterns: ['producao no mes', 'producao mes', 'medido no mes', 'medido mes', 'valor mes', 'no mes', 'mensal'] },
-            { key: 'progresso',   patterns: ['% do orcamento', '% avanco', 'avanco %', 'avanco', 'progresso', 'percentual', '%'] },
-            { key: 'status',      patterns: ['status', 'situacao'] },
-            { key: 'observacoes', patterns: ['observacoes', 'observacao', 'obs', 'notas', 'comentarios'] }
-        ];
-
-        for (let colIdx = 0; colIdx < headerRow.length; colIdx++)
+        if (!normHeader)
         {
-            let h = ProducaoImportService.normalize(headerRow[colIdx]);
-            if (!h)
+            return false;
+        }
+        let tokens = normHeader.split(' ');
+        let qtyWords = ['qtd', 'qtde', 'quant', 'quantidade', 'qte', 'peso', 'unitario', 'unit', 'p.u', 'pu'];
+        for (let i = 0; i < qtyWords.length; i++)
+        {
+            let w = qtyWords[i];
+            if (tokens.indexOf(w) !== -1 || normHeader.indexOf('preco unit') !== -1 || normHeader.indexOf('vlr unit') !== -1 || normHeader.indexOf('valor unit') !== -1 || normHeader.indexOf('custo unit') !== -1)
             {
-                continue;
+                return true;
             }
-            for (let m = 0; m < matchers.length; m++)
+        }
+        return false;
+    }
+
+    /**
+     * Monta rótulos combinados de cabeçalho considerando eventual linha de grupo acima (células mescladas).
+     */
+    static buildCombinedHeaders(headerRow, groupRow = null)
+    {
+        let maxLen = headerRow.length;
+        if (Array.isArray(groupRow) && groupRow.length > maxLen)
+        {
+            maxLen = groupRow.length;
+        }
+
+        // Propaga rótulos de células mescladas na linha de grupo (somente se ela tiver poucos blocos curtos)
+        let expandedGroup = [];
+        if (Array.isArray(groupRow))
+        {
+            let nonEmpty = groupRow.filter(function(c) { return String(c || '').trim() !== ''; });
+            let pareceLinhaGrupo = nonEmpty.length > 0 && nonEmpty.length <= Math.max(6, Math.floor(maxLen * 0.75));
+            if (pareceLinhaGrupo)
             {
-                let matcher = matchers[m];
-                if (map[matcher.key] !== undefined)
+                let lastGroup = '';
+                for (let i = 0; i < maxLen; i++)
                 {
-                    continue;
-                }
-                let matched = matcher.patterns.some(function(p)
-                {
-                    return h === p || (p.length >= 4 && h.indexOf(p) !== -1);
-                });
-                if (matched)
-                {
-                    map[matcher.key] = colIdx;
-                    break;
+                    let txt = String(groupRow[i] !== undefined ? groupRow[i] : '').trim();
+                    if (txt && txt.length <= 45)
+                    {
+                        lastGroup = txt;
+                    }
+                    expandedGroup[i] = lastGroup;
                 }
             }
         }
 
-        return map;
+        let labels = [];
+        for (let col = 0; col < maxLen; col++)
+        {
+            let raw = String(headerRow[col] !== undefined ? headerRow[col] : '').trim();
+            let grp = expandedGroup[col] ? String(expandedGroup[col]).trim() : '';
+            let combined = raw;
+            if (grp && ProducaoImportService.normalize(raw) !== ProducaoImportService.normalize(grp))
+            {
+                // Junta grupo + subcabeçalho quando o subcabeçalho for genérico (ex.: "Valor", "R$", "Acumulado", "Qtde")
+                let normRaw = ProducaoImportService.normalize(raw);
+                if (!raw || normRaw.length <= 24)
+                {
+                    combined = (grp + ' ' + raw).trim();
+                }
+            }
+            labels.push({
+                index: col,
+                raw: raw || grp || ('Coluna ' + (col + 1)),
+                combined: combined || raw || grp || '',
+                norm: ProducaoImportService.normalize(combined || raw || grp || ''),
+                normRaw: ProducaoImportService.normalize(raw)
+            });
+        }
+
+        return labels;
     }
 
     /**
-     * Localiza a linha de cabeçalho nas primeiras 15 linhas de uma matriz de células.
+     * Mapeia o índice das colunas conhecidas usando pontuação de especificidade
+     * e blindando campos monetários (R$) contra colunas de quantidade/unitário/%.
+     */
+    static mapHeaders(headerRow, groupRow = null)
+    {
+        let labels = ProducaoImportService.buildCombinedHeaders(headerRow, groupRow);
+        let map = {};
+        let usedCols = {};
+
+        let pickBest = function(scoreFn)
+        {
+            let bestCol = -1;
+            let bestScore = 0;
+            for (let i = 0; i < labels.length; i++)
+            {
+                if (usedCols[i])
+                {
+                    continue;
+                }
+                let score = scoreFn(labels[i]);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestCol = i;
+                }
+            }
+            if (bestCol >= 0)
+            {
+                usedCols[bestCol] = true;
+                return bestCol;
+            }
+            return undefined;
+        };
+
+        // 1. Colunas textuais estruturais
+        map.aba = pickBest(function(l)
+        {
+            let h = l.normRaw || l.norm;
+            if (h === 'aba' || h === 'categoria' || h === 'origem' || h === 'arvore') { return 100; }
+            return 0;
+        });
+
+        map.composicao = pickBest(function(l)
+        {
+            let h = l.normRaw || l.norm;
+            if (h === 'composicao' || h === 'codigo composicao' || h === 'cod composicao' || h === 'cod comp') { return 100; }
+            if (h.indexOf('composicao') !== -1 || h.indexOf('insumo') !== -1) { return 80; }
+            return 0;
+        });
+
+        map.codigo = pickBest(function(l)
+        {
+            let h = l.normRaw || l.norm;
+            if (h === 'item' || h === 'codigo wbs' || h === 'wbs' || h === 'eap' || h === 'codigo' || h === 'cod') { return 100; }
+            if (h.indexOf('codigo') !== -1 && h.indexOf('compos') === -1) { return 70; }
+            return 0;
+        });
+
+        map.nome = pickBest(function(l)
+        {
+            let h = l.normRaw || l.norm;
+            if (h === 'descricao' || h === 'nome' || h === 'discriminacao' || h === 'servico' || h === 'tarefa' || h === 'atividade') { return 100; }
+            if (h.indexOf('descricao') !== -1 || h.indexOf('discrimin') !== -1 || h.indexOf('servico') !== -1 || h.indexOf('etapa') !== -1) { return 80; }
+            return 0;
+        });
+
+        map.frente = pickBest(function(l)
+        {
+            let h = l.normRaw || l.norm;
+            if (h === 'frente' || h === 'grupo' || h === 'disciplina') { return 100; }
+            return 0;
+        });
+
+        map.unidade = pickBest(function(l)
+        {
+            let h = l.normRaw || l.norm;
+            if (h === 'unid' || h === 'unidade' || h === 'un' || h === 'und') { return 100; }
+            return 0;
+        });
+
+        // 2. Colunas monetárias (NUNCA casam com Qtde / Unitário / %)
+        let hasMoneyHint = function(h)
+        {
+            return h.indexOf('r$') !== -1 || h.indexOf('valor') !== -1 || h.indexOf('vlr') !== -1 || h.indexOf('total') !== -1 || h.indexOf('custo') !== -1 || h.indexOf('preco') !== -1 || h.indexOf('producao') !== -1;
+        };
+
+        map.mes = pickBest(function(l)
+        {
+            let h = l.norm;
+            if (!h || h.indexOf('%') !== -1 || ProducaoImportService.isQuantityOrUnitHeader(h)) { return 0; }
+            if (h.indexOf('producao no mes') !== -1 || h.indexOf('producao mes') !== -1 || h.indexOf('valor mes') !== -1 || h.indexOf('medido no mes') !== -1 || h.indexOf('medido mes') !== -1) { return 100; }
+            if ((h.indexOf('no mes') !== -1 || h.indexOf('mensal') !== -1 || h.indexOf('mes atual') !== -1) && (hasMoneyHint(h) || h.indexOf('medid') !== -1)) { return 85; }
+            return 0;
+        });
+
+        map.medido = pickBest(function(l)
+        {
+            let h = l.norm;
+            if (!h || h.indexOf('%') !== -1 || ProducaoImportService.isQuantityOrUnitHeader(h)) { return 0; }
+            if (h.indexOf('saldo') !== -1 || h.indexOf('a medir') !== -1 || h.indexOf('mensal') !== -1 || h.indexOf('no mes') !== -1) { return 0; }
+            if (h.indexOf('medido ate a data') !== -1 || h.indexOf('valor medido acumulado') !== -1 || h.indexOf('producao acumulada') !== -1) { return 110; }
+            if ((h.indexOf('medido') !== -1 || h.indexOf('acumulad') !== -1 || h.indexOf('realizad') !== -1) && hasMoneyHint(h)) { return 95; }
+            if (h === 'medido acumulado' || h === 'medido acum' || h === 'medido' || h === 'acumulado') { return 75; }
+            if (h.indexOf('medido') !== -1) { return 65; }
+            return 0;
+        });
+
+        map.orcado = pickBest(function(l)
+        {
+            let h = l.norm;
+            if (!h || h.indexOf('%') !== -1 || ProducaoImportService.isQuantityOrUnitHeader(h)) { return 0; }
+            if (h.indexOf('saldo') !== -1 || h.indexOf('medid') !== -1) { return 0; }
+            if (h.indexOf('valor orcado') !== -1 || h.indexOf('orcado atualizado') !== -1 || h.indexOf('total orcado') !== -1 || h.indexOf('valor atualizado') !== -1) { return 110; }
+            if (h === 'orcado' || h === 'orcamento' || h === 'preco total' || h === 'valor total' || h === 'custo total' || h === 'total atualizado') { return 100; }
+            if (h.indexOf('orcad') !== -1 || h.indexOf('orcamento') !== -1 || h.indexOf('orc ') !== -1) { return 85; }
+            if (h.indexOf('previsto') !== -1 && hasMoneyHint(h)) { return 75; }
+            if (h === 'total' || h === 'vlr total') { return 65; }
+            return 0;
+        });
+
+        map.progresso = pickBest(function(l)
+        {
+            let h = l.norm;
+            if (!h) { return 0; }
+            if (h.indexOf('% do orcamento') !== -1 || h.indexOf('% avanco') !== -1 || h.indexOf('% medido') !== -1 || h === 'avanco %') { return 100; }
+            if (h.indexOf('%') !== -1 || h === 'avanco' || h === 'progresso' || h === 'percentual') { return 80; }
+            return 0;
+        });
+
+        map.status = pickBest(function(l)
+        {
+            let h = l.normRaw || l.norm;
+            if (h === 'status' || h === 'situacao') { return 100; }
+            return 0;
+        });
+
+        map.observacoes = pickBest(function(l)
+        {
+            let h = l.normRaw || l.norm;
+            if (h === 'observacoes' || h === 'observacao' || h === 'obs' || h === 'notas' || h === 'comentarios') { return 100; }
+            return 0;
+        });
+
+        return { map: map, labels: labels };
+    }
+
+    /**
+     * Localiza a linha de cabeçalho nas primeiras 18 linhas de uma matriz de células.
      */
     static detectHeaderRow(rows)
     {
-        let limit = Math.min(rows.length, 15);
+        let limit = Math.min(rows.length, 18);
         let bestIdx = -1;
         let bestScore = 0;
         let bestMap = {};
+        let bestLabels = [];
 
         for (let i = 0; i < limit; i++)
         {
@@ -163,8 +347,12 @@ class ProducaoImportService
             {
                 continue;
             }
-            let map = ProducaoImportService.mapHeaders(row);
-            let score = Object.keys(map).length;
+            let prevRow = i > 0 ? rows[i - 1] : null;
+            let mapped = ProducaoImportService.mapHeaders(row, prevRow);
+            let map = mapped.map;
+            let keys = Object.keys(map).filter(function(k) { return map[k] !== undefined; });
+            let score = keys.length + (map.orcado !== undefined ? 2 : 0) + (map.medido !== undefined ? 2 : 0);
+
             if (map.nome !== undefined && (map.codigo !== undefined || map.orcado !== undefined || map.medido !== undefined))
             {
                 if (score > bestScore)
@@ -172,11 +360,12 @@ class ProducaoImportService
                     bestScore = score;
                     bestIdx = i;
                     bestMap = map;
+                    bestLabels = mapped.labels;
                 }
             }
         }
 
-        return { headerIndex: bestIdx, map: bestMap };
+        return { headerIndex: bestIdx, map: bestMap, labels: bestLabels };
     }
 
     /**
@@ -191,7 +380,6 @@ class ProducaoImportService
             return [];
         }
 
-        // Detecta delimitador dominante nas 5 primeiras linhas
         let sample = lines.slice(0, 5).join('\n');
         let semiCount = (sample.match(/;/g) || []).length;
         let commaCount = (sample.match(/,/g) || []).length;
@@ -241,6 +429,7 @@ class ProducaoImportService
 
     /**
      * Lê um arquivo .xlsx, .xls ou .csv e transforma em estrutura hierárquica pronta para POST /producao/importar.
+     * Aceita overrides de mapeamento por aba em opts.columnOverrides[sheetName] = { orcado, medido, mes }.
      */
     static async parseFile(file, opts = {})
     {
@@ -251,6 +440,7 @@ class ProducaoImportService
 
         let categoriaPadrao = opts.categoriaPadrao === 'infra' ? 'infra' : 'habitacao';
         let competencia = String(opts.competencia || AppApi.todayIso().substring(0, 7)).trim();
+        let columnOverrides = opts.columnOverrides || {};
         let fileName = String(file.name || '').toLowerCase();
         let isCsv = fileName.endsWith('.csv') || fileName.endsWith('.txt');
 
@@ -297,7 +487,6 @@ class ProducaoImportService
         let abasDetectadas = [];
         let avisos = [];
 
-        // Verifica se o arquivo Excel possui abas explicitamente nomeadas (Habitação / Infra)
         let temAbaNomeada = sheets.some(function(s)
         {
             return ProducaoImportService.inferCategoria(s.sheetName, null) !== null;
@@ -319,9 +508,20 @@ class ProducaoImportService
                 return;
             }
 
-            let map = detected.map;
-            let countAba = 0;
+            let map = Object.assign({}, detected.map);
+            let ov = columnOverrides[sheet.sheetName] || null;
+            if (ov)
+            {
+                ['orcado', 'medido', 'mes'].forEach(function(field)
+                {
+                    if (ov[field] !== undefined)
+                    {
+                        map[field] = ov[field] === '' ? undefined : Number(ov[field]);
+                    }
+                });
+            }
 
+            let countAba = 0;
             for (let r = detected.headerIndex + 1; r < sheet.rows.length; r++)
             {
                 let row = sheet.rows[r];
@@ -337,7 +537,6 @@ class ProducaoImportService
                     continue;
                 }
 
-                // Ignora linhas de rodapé/total geral
                 let normNome = ProducaoImportService.normalize(nome);
                 if (
                     normNome === 'total' ||
@@ -393,7 +592,9 @@ class ProducaoImportService
                 abasDetectadas.push({
                     nome: sheet.sheetName,
                     categoria: catAba || categoriaPadrao,
-                    linhas: countAba
+                    linhas: countAba,
+                    map: map,
+                    headers: detected.labels
                 });
             }
         });
@@ -403,7 +604,6 @@ class ProducaoImportService
             throw new Error('Nenhuma tarefa válida encontrada. Verifique se a planilha possui colunas como "Item/Código", "Descrição", "Orçado" e "Medido".');
         }
 
-        // Reconstrói hierarquia (por código WBS ou por coluna "Frente" em planilhas planas)
         let built = ProducaoImportService.buildHierarchy(rawRows, competencia);
         built.abasDetectadas = abasDetectadas;
         built.avisos = avisos;
@@ -417,13 +617,9 @@ class ProducaoImportService
     static buildHierarchy(rawRows, competencia)
     {
         let itens = [];
-        let keyIndex = {};
         let synthesizedFrentes = {};
-
-        // Verifica se a planilha plana informa a coluna "Frente" sem linhas pai explícitas
         let usaColunaFrente = rawRows.some(function(r) { return r.frenteTexto !== ''; });
 
-        // Primeiro registra frentes sintetizadas quando houver coluna "Frente"
         if (usaColunaFrente)
         {
             rawRows.forEach(function(r)
@@ -436,7 +632,6 @@ class ProducaoImportService
                 let fKey = r.categoria + '::frente::' + normF;
                 if (!synthesizedFrentes[fKey])
                 {
-                    // Separa código e nome se vier no padrão "HAB-01 - Bloco A" ou "01 · FUNDAÇÃO"
                     let fCode = '';
                     let fName = r.frenteTexto;
                     let match = r.frenteTexto.match(/^([A-Za-z0-9._-]+)\s*[-–·:]\s*(.+)$/);
@@ -446,11 +641,6 @@ class ProducaoImportService
                         fName = match[2].trim();
                     }
                     synthesizedFrentes[fKey] = true;
-                    keyIndex[fKey] = true;
-                    if (fCode)
-                    {
-                        keyIndex[r.categoria + '::code::' + fCode.toUpperCase()] = fKey;
-                    }
                     itens.push({
                         temp_key: fKey,
                         parent_key: null,
@@ -472,7 +662,6 @@ class ProducaoImportService
             });
         }
 
-        // Indexa códigos WBS existentes por categoria para resolução de ancestrais
         let codeToKey = {};
         rawRows.forEach(function(r, idx)
         {
@@ -488,7 +677,6 @@ class ProducaoImportService
             }
         });
 
-        // Resolve parent_key de cada linha (tenta ancestral WBS mais próximo ou frente sintetizada)
         rawRows.forEach(function(r)
         {
             let parentKey = null;
@@ -536,7 +724,6 @@ class ProducaoImportService
             });
         });
 
-        // Ordenação topológica segura (garante que todo pai seja inserido antes de seus filhos)
         let ordered = [];
         let visited = {};
         let byKey = {};
@@ -557,7 +744,6 @@ class ProducaoImportService
         };
         itens.forEach(function(it) { visit(it, 0); });
 
-        // Identifica nós pai para evitar dupla contagem no resumo de pré-visualização
         let parentSet = {};
         ordered.forEach(function(it)
         {
@@ -595,7 +781,6 @@ class ProducaoImportService
 
             if (it._isParent)
             {
-                // Zera valores do pai para garantir consolidação única pelas atividades finais
                 it.valor_orcado = 0;
                 it.valor_medido_acumulado = 0;
                 it.valor_medido_mes = 0;
@@ -627,9 +812,151 @@ class ProducaoImportService
     }
 
     /**
-     * Gera e baixa uma planilha modelo pronta para preenchimento (Excel .xlsx com abas Habitação e Infra, ou CSV fallback).
+     * Converte um Workbook SheetJS em Blob .xlsx e salva permitindo escolher qualquer pasta no computador.
      */
-    static downloadTemplate()
+    static async saveWorkbookToFolder(wb, suggestedFilename)
+    {
+        let wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        let blob = new Blob([wbout], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        });
+        return await AppApi.saveBlobToFolder(blob, suggestedFilename, [
+            {
+                description: 'Pasta de Trabalho do Excel (*.xlsx)',
+                accept: {
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx']
+                }
+            }
+        ]);
+    }
+
+    /**
+     * Exporta o painel completo de Produção para Excel (.xlsx) multi-aba (Resumo, Habitação e Infra)
+     * permitindo escolher qualquer pasta de destino.
+     */
+    static async exportExcel(opts = {})
+    {
+        if (typeof XLSX === 'undefined')
+        {
+            throw new Error('Biblioteca Excel (SheetJS) não carregada. Verifique sua conexão ou utilize exportação CSV.');
+        }
+
+        let obra = opts.obra || null;
+        let obraNome = obra ? obra.nome : 'Obra';
+        let baseCodigo = obra && obra.base_codigo ? obra.base_codigo : '';
+        let competencia = opts.competencia || '';
+        let escopoLabel = opts.escopoLabel || 'Consolidado';
+        let ocultar = !!opts.ocultarValores;
+        let resumo = opts.resumo || { orcado: 0, medido: 0, mes: 0, percentual: 0, frentes: 0, folhas: 0, concluidas: 0 };
+        let frentes = Array.isArray(opts.frentes) ? opts.frentes : [];
+        let linhasHab = Array.isArray(opts.linhasHabitacao) ? opts.linhasHabitacao : [];
+        let linhasInf = Array.isArray(opts.linhasInfra) ? opts.linhasInfra : [];
+
+        let moneyVal = function(n)
+        {
+            return ocultar ? '***' : Math.round(Number(n || 0) * 100) / 100;
+        };
+
+        let wb = XLSX.utils.book_new();
+
+        // 1. Aba Resumo Executivo + Ranking de Frentes
+        let resumoRows = [
+            ['LEANAPP CONTROLE — PRODUÇÃO ACUMULADA'],
+            ['Obra:', (baseCodigo ? '[' + baseCodigo + '] ' : '') + obraNome, '', 'Competência:', AppApi.formatCompetencia(competencia, true)],
+            ['Escopo:', escopoLabel, '', 'Emitido em:', AppApi.formatDate(AppApi.todayIso())],
+            [],
+            ['INDICADORES CONSOLIDADOS', 'Valor'],
+            ['Valor Medido Acumulado (R$)', moneyVal(resumo.medido)],
+            ['Orçamento das Frentes (R$)', moneyVal(resumo.orcado)],
+            ['Parcela do Orçamento Medida (%)', Math.round(Number(resumo.percentual || 0) * 10) / 10],
+            ['Produção no Mês (R$)', moneyVal(resumo.mes)],
+            ['Atividades Concluídas', String(resumo.concluidas) + ' / ' + String(resumo.folhas)],
+            [],
+            ['AVANÇO POR FRENTE'],
+            ['Código', 'Aba', 'Frente', 'Atividades Finais', 'Orçado (R$)', 'Medido Acumulado (R$)', 'Produção no Mês (R$)', 'Saldo a Medir (R$)', '% do Orçado']
+        ];
+
+        frentes.forEach(function(f)
+        {
+            let saldo = Math.max(0, Number(f.orcado || 0) - Number(f.medido || 0));
+            resumoRows.push([
+                f.codigo || '',
+                f.categoria === 'infra' ? 'Infra' : 'Habitação',
+                f.nome || '',
+                Number(f.folhas || 0),
+                moneyVal(f.orcado),
+                moneyVal(f.medido),
+                moneyVal(f.mes),
+                moneyVal(saldo),
+                Math.round(Number(f.percentual || 0) * 10) / 10
+            ]);
+        });
+
+        let wsResumo = XLSX.utils.aoa_to_sheet(resumoRows);
+        wsResumo['!cols'] = [
+            { wch: 16 }, { wch: 14 }, { wch: 46 }, { wch: 18 },
+            { wch: 20 }, { wch: 22 }, { wch: 20 }, { wch: 20 }, { wch: 15 }
+        ];
+        XLSX.utils.book_append_sheet(wb, wsResumo, 'Resumo');
+
+        // Helper para abas de detalhamento (Habitação / Infra)
+        let appendDetailSheet = function(sheetTitle, rowsData)
+        {
+            let header = [
+                'Item', 'Composição', 'Descrição', 'Frente', 'Tipo', 'Unid.',
+                'Orçado (R$)', 'Medido até a data (R$)', 'Produção no mês (R$)',
+                'Saldo a Medir (R$)', '% do Orçamento', 'Status', 'Competência', 'Observações'
+            ];
+            let aoa = [header];
+            rowsData.forEach(function(item)
+            {
+                let saldo = Math.max(0, Number(item.orcado || 0) - Number(item.medido || 0));
+                aoa.push([
+                    item.codigo || '',
+                    item.codigo_composicao || '',
+                    item.nome || '',
+                    item.frente || '',
+                    item.isParent ? 'Grupo' : 'Tarefa',
+                    item.unidade || '',
+                    item.isParent ? '' : moneyVal(item.orcado),
+                    item.isParent ? '' : moneyVal(item.medido),
+                    item.isParent ? '' : moneyVal(item.mes),
+                    item.isParent ? '' : moneyVal(saldo),
+                    Math.round(Number(item.percentual || 0) * 10) / 10,
+                    item.statusLabel || '',
+                    AppApi.formatCompetencia(item.competencia || competencia),
+                    item.observacoes || ''
+                ]);
+            });
+            let ws = XLSX.utils.aoa_to_sheet(aoa);
+            ws['!cols'] = [
+                { wch: 14 }, { wch: 14 }, { wch: 48 }, { wch: 30 }, { wch: 10 }, { wch: 8 },
+                { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 18 }, { wch: 15 }, { wch: 16 }, { wch: 12 }, { wch: 30 }
+            ];
+            XLSX.utils.book_append_sheet(wb, ws, sheetTitle);
+        };
+
+        if (linhasHab.length)
+        {
+            appendDetailSheet('Habitação', linhasHab);
+        }
+        if (linhasInf.length)
+        {
+            appendDetailSheet('Infra', linhasInf);
+        }
+
+        let slugObra = obraNome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        let slugComp = competencia ? ('-' + competencia) : '';
+        let filename = 'producao-' + (slugObra || 'obra') + '-' + (opts.categoria || 'todas') + slugComp + '.xlsx';
+
+        return await ProducaoImportService.saveWorkbookToFolder(wb, filename);
+    }
+
+    /**
+     * Gera e baixa uma planilha modelo pronta para preenchimento (Excel .xlsx com abas Habitação e Infra)
+     * permitindo escolher qualquer pasta de destino.
+     */
+    static async downloadTemplate()
     {
         let headers = ['Item', 'Composição', 'Descrição', 'Unid.', 'Orçado', 'Medido até a data', 'Produção no mês', 'Observações'];
 
@@ -655,16 +982,16 @@ class ProducaoImportService
             let wb = XLSX.utils.book_new();
             let wsHab = XLSX.utils.aoa_to_sheet([headers].concat(rowsHab));
             let wsInf = XLSX.utils.aoa_to_sheet([headers].concat(rowsInf));
+            wsHab['!cols'] = [{ wch: 10 }, { wch: 12 }, { wch: 36 }, { wch: 8 }, { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 28 }];
+            wsInf['!cols'] = [{ wch: 10 }, { wch: 12 }, { wch: 36 }, { wch: 8 }, { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 28 }];
             XLSX.utils.book_append_sheet(wb, wsHab, 'Habitação');
             XLSX.utils.book_append_sheet(wb, wsInf, 'Infra');
-            XLSX.writeFile(wb, 'modelo-medicao-leanapp-controle.xlsx');
-            return;
+            return await ProducaoImportService.saveWorkbookToFolder(wb, 'modelo-medicao-leanapp-controle.xlsx');
         }
 
-        // Fallback CSV caso SheetJS não esteja disponível offline
         let csvHeaders = ['Aba'].concat(headers);
         let csvRows = rowsHab.map(function(r) { return ['Habitação'].concat(r); })
             .concat(rowsInf.map(function(r) { return ['Infra'].concat(r); }));
-        AppApi.exportCsv('modelo-medicao-leanapp-controle.csv', csvHeaders, csvRows);
+        return await AppApi.exportCsv('modelo-medicao-leanapp-controle.csv', csvHeaders, csvRows);
     }
 }

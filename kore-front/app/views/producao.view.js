@@ -39,6 +39,7 @@ class ProducaoView extends View
         // Estado da importação de planilha Excel/CSV
         this.importArquivoAtual = null;
         this.importPreview = null;
+        this.importColumnOverrides = {};
 
         this.renderShell();
         this.carregarInicial();
@@ -162,6 +163,40 @@ class ProducaoView extends View
         let privLabel = ProducaoView.ocultarValores ? 'Mostrar valores' : 'Ocultar valores';
         let privIcon = ProducaoView.ocultarValores ? 'bi-eye' : 'bi-eye-slash';
 
+        let exportGroup = UI.div(
+            'btn-group btn-group-sm',
+            UI.button(
+                'btn-exportar-excel-producao',
+                UI.icon('bi-file-earmark-excel', 'me-1') + 'Excel',
+                'btn-outline-success btn-sm',
+                { title: 'Exportar planilha Excel (.xlsx) escolhendo qualquer pasta de destino' }
+            ) +
+            UI.element('button', {
+                type: 'button',
+                class: 'btn btn-outline-success btn-sm dropdown-toggle dropdown-toggle-split',
+                'data-bs-toggle': 'dropdown',
+                'aria-expanded': 'false',
+                title: 'Mais opções de exportação'
+            }, UI.span('visually-hidden', 'Opções de exportação')) +
+            UI.ul(
+                UI.li(
+                    UI.element('button', {
+                        type: 'button',
+                        class: 'dropdown-item small',
+                        id: 'btn-exportar-excel-menu'
+                    }, UI.icon('bi-file-earmark-excel', 'me-2 text-success') + 'Excel (.xlsx) — Escolher pasta')
+                ) +
+                UI.li(
+                    UI.element('button', {
+                        type: 'button',
+                        class: 'dropdown-item small',
+                        id: 'btn-exportar-csv-producao'
+                    }, UI.icon('bi-filetype-csv', 'me-2 text-secondary') + 'CSV (.csv) — Escolher pasta')
+                ),
+                'dropdown-menu dropdown-menu-end'
+            )
+        );
+
         let headerActions =
             UI.div('d-flex align-items-center gap-2',
                 UI.span('small fw-semibold text-muted d-none d-sm-inline', 'Obra:') +
@@ -177,16 +212,11 @@ class ProducaoView extends View
             ) +
             UI.button(
                 'btn-abrir-importar-producao',
-                UI.icon('bi-file-earmark-arrow-up', 'me-1') + 'Importar Planilha',
+                UI.icon('bi-file-earmark-arrow-up', 'me-1') + 'Importar',
                 'btn-primary btn-sm',
                 { title: 'Importar planilha de medição (.xlsx, .xls ou .csv) para esta obra' }
             ) +
-            UI.button(
-                'btn-exportar-csv-producao',
-                UI.icon('bi-download', 'me-1') + 'CSV',
-                'btn-outline-secondary btn-sm',
-                { title: 'Exportar tarefas filtradas em CSV' }
-            ) +
+            exportGroup +
             UI.button(
                 'btn-imprimir-producao',
                 UI.icon('bi-printer'),
@@ -423,11 +453,18 @@ class ProducaoView extends View
             self.abrirModalImportacao();
         });
 
-        // Baixar planilha modelo (.xlsx)
-        jQuery(document).on('click.producaoView', '#btn-baixar-modelo-import', function()
+        // Baixar planilha modelo (.xlsx) escolhendo qualquer pasta
+        jQuery(document).on('click.producaoView', '#btn-baixar-modelo-import', async function()
         {
-            ProducaoImportService.downloadTemplate();
-            AppApi.toast('Planilha modelo gerada com as abas Habitação e Infra.', 'success');
+            let status = await ProducaoImportService.downloadTemplate();
+            if (status === 'saved')
+            {
+                AppApi.toast('Planilha modelo (.xlsx) salva na pasta escolhida!', 'success');
+            }
+            else if (status === 'downloaded')
+            {
+                AppApi.toast('Planilha modelo (.xlsx) gerada com as abas Habitação e Infra.', 'success');
+            }
         });
 
         // Selecionar arquivo ou alterar parâmetros no modal de importação -> gera pré-visualização imediata
@@ -435,6 +472,7 @@ class ProducaoView extends View
         {
             let files = this.files;
             self.importArquivoAtual = (files && files.length) ? files[0] : null;
+            self.importColumnOverrides = {};
             self.processarPreviewImportacao();
         });
 
@@ -446,10 +484,33 @@ class ProducaoView extends View
             }
         });
 
+        // Ajuste manual de coluna mapeada (Orçado / Medido / Produção Mês) na pré-visualização
+        jQuery(document).on('change.producaoView', '.import-col-override', function()
+        {
+            let sheetName = String(jQuery(this).attr('data-sheet') || '');
+            let field = String(jQuery(this).attr('data-field') || '');
+            let val = String(jQuery(this).val() || '');
+            if (sheetName && field)
+            {
+                if (!self.importColumnOverrides[sheetName])
+                {
+                    self.importColumnOverrides[sheetName] = {};
+                }
+                self.importColumnOverrides[sheetName][field] = val;
+                self.processarPreviewImportacao();
+            }
+        });
+
         // Confirmar importação em lote
         jQuery(document).on('click.producaoView', '#btn-confirmar-importacao', function()
         {
             self.confirmarImportacao();
+        });
+
+        // Exportação Excel (.xlsx) escolhendo qualquer pasta
+        jQuery(document).on('click.producaoView', '#btn-exportar-excel-producao, #btn-exportar-excel-menu', function()
+        {
+            self.exportarExcel();
         });
 
         // Exportação CSV das tarefas filtradas
@@ -2160,9 +2221,122 @@ class ProducaoView extends View
     }
 
     /**
+     * Coleta em pré-ordem hierárquica todas as linhas de uma categoria para exportação Excel (.xlsx).
+     */
+    coletarLinhasExportacaoCategoria(catKey)
+    {
+        let self = this;
+        let linhas = [];
+        let raizes = this.getChildren(null, catKey);
+
+        let walk = function(node, frenteLabel)
+        {
+            let filhos = self.getChildren(node.id);
+            let isParent = filhos.length > 0;
+            let m = self.calcularMetricasNo(node.id);
+            let stMeta = self.getStatusMeta(node.status, m.percentual);
+
+            linhas.push({
+                codigo: node.codigo || '',
+                codigo_composicao: node.codigo_composicao || '',
+                nome: node.nome || '',
+                frente: frenteLabel,
+                isParent: isParent,
+                unidade: node.unidade || '',
+                orcado: m.orcado,
+                medido: m.medido,
+                mes: m.mes,
+                percentual: m.percentual,
+                statusLabel: stMeta.label,
+                competencia: node.competencia || '',
+                observacoes: node.observacoes || ''
+            });
+
+            filhos.forEach(function(filho)
+            {
+                walk(filho, frenteLabel);
+            });
+        };
+
+        raizes.forEach(function(raiz)
+        {
+            let fLabel = (raiz.codigo ? raiz.codigo + ' - ' : '') + raiz.nome;
+            walk(raiz, fLabel);
+        });
+
+        return linhas;
+    }
+
+    /**
+     * Exporta o painel atual para Excel (.xlsx) multi-aba permitindo escolher qualquer pasta no computador.
+     */
+    async exportarExcel()
+    {
+        let nosEscopo = this.getNosEscopo();
+        if (!nosEscopo.length)
+        {
+            AppApi.toast('Não há itens de produção para exportar nesta obra.', 'warning');
+            return;
+        }
+
+        let self = this;
+        let meta = this.getCategoriaMeta();
+        let resumo = this.calcularMetricasEscopo();
+        let frentes = this.getRaizesEscopo().map(function(raiz)
+        {
+            let m = self.calcularMetricasNo(raiz.id);
+            return {
+                codigo: raiz.codigo || '',
+                categoria: raiz.categoria,
+                nome: raiz.nome || '',
+                folhas: m.folhas,
+                orcado: m.orcado,
+                medido: m.medido,
+                mes: m.mes,
+                percentual: m.percentual
+            };
+        }).sort(function(a, b) { return b.medido - a.medido; });
+
+        let linhasHab = (this.categoria === 'todas' || this.categoria === 'habitacao')
+            ? this.coletarLinhasExportacaoCategoria('habitacao')
+            : [];
+        let linhasInf = (this.categoria === 'todas' || this.categoria === 'infra')
+            ? this.coletarLinhasExportacaoCategoria('infra')
+            : [];
+
+        try
+        {
+            let status = await ProducaoImportService.exportExcel({
+                obra: this.getObraAtual(),
+                competencia: this.getCompetenciaAtual(),
+                categoria: this.categoria,
+                escopoLabel: meta.titulo,
+                ocultarValores: ProducaoView.ocultarValores,
+                resumo: resumo,
+                frentes: frentes,
+                linhasHabitacao: linhasHab,
+                linhasInfra: linhasInf
+            });
+
+            if (status === 'saved')
+            {
+                AppApi.toast('Planilha Excel (.xlsx) salva com sucesso na pasta escolhida!', 'success');
+            }
+            else if (status === 'downloaded')
+            {
+                AppApi.toast('Planilha Excel (.xlsx) exportada com sucesso!', 'success');
+            }
+        }
+        catch (err)
+        {
+            AppApi.toast((err && err.message) ? err.message : 'Erro ao exportar planilha Excel.', 'danger');
+        }
+    }
+
+    /**
      * Exporta as tarefas atualmente filtradas para arquivo CSV compatível com Excel.
      */
-    exportarTarefasCsv()
+    async exportarTarefasCsv()
     {
         let tarefas = this.getTarefasFiltradas();
         if (!tarefas.length)
@@ -2196,8 +2370,15 @@ class ProducaoView extends View
             ];
         });
 
-        AppApi.exportCsv('producao-' + slugObra + '-' + this.categoria + '.csv', headers, rows);
-        AppApi.toast('Exportação CSV concluída (' + tarefas.length + ' tarefas).', 'success');
+        let status = await AppApi.exportCsv('producao-' + slugObra + '-' + this.categoria + '.csv', headers, rows);
+        if (status === 'saved')
+        {
+            AppApi.toast('Arquivo CSV salvo na pasta escolhida (' + tarefas.length + ' tarefas).', 'success');
+        }
+        else if (status === 'downloaded')
+        {
+            AppApi.toast('Exportação CSV concluída (' + tarefas.length + ' tarefas).', 'success');
+        }
     }
 
     /**
@@ -2216,6 +2397,7 @@ class ProducaoView extends View
 
         this.importArquivoAtual = null;
         this.importPreview = null;
+        this.importColumnOverrides = {};
 
         jQuery('#import-obra-label').text(labelObra);
         jQuery('#import-arquivo').val('');
@@ -2283,9 +2465,61 @@ class ProducaoView extends View
         {
             let parsed = await ProducaoImportService.parseFile(this.importArquivoAtual, {
                 competencia: jQuery('#import-competencia').val() || this.getCompetenciaAtual(),
-                categoriaPadrao: jQuery('#import-categoria-padrao').val() || 'habitacao'
+                categoriaPadrao: jQuery('#import-categoria-padrao').val() || 'habitacao',
+                columnOverrides: this.importColumnOverrides
             });
             this.importPreview = parsed;
+
+            // Controles de ajuste fino das colunas monetárias (R$) detectadas em cada aba
+            let mappingRowsHtml = parsed.abasDetectadas.map(function(aba)
+            {
+                let buildColSelect = function(field, label)
+                {
+                    let curIdx = (aba.map && aba.map[field] !== undefined) ? String(aba.map[field]) : '';
+                    let opts = [UI.element('option', { value: '' }, '— Não mapear —')];
+                    (aba.headers || []).forEach(function(h)
+                    {
+                        let txt = h.combined && h.combined !== h.raw ? h.combined : h.raw;
+                        if (txt.length > 36) { txt = txt.substring(0, 33) + '...'; }
+                        let attrs = { value: String(h.index) };
+                        if (String(h.index) === curIdx)
+                        {
+                            attrs.selected = 'selected';
+                        }
+                        opts.push(UI.element('option', attrs, AppApi.esc(txt)));
+                    });
+                    return UI.div(
+                        'col-12 col-md-4',
+                        UI.small(label, 'text-muted fw-semibold d-block mb-1') +
+                        UI.element('select', {
+                            class: 'form-select form-select-sm import-col-override',
+                            'data-sheet': aba.nome,
+                            'data-field': field
+                        }, opts.join(''))
+                    );
+                };
+
+                let catTone = aba.categoria === 'infra' ? 'info' : 'navy';
+                let catTxt = aba.categoria === 'infra' ? 'Infra' : 'Habitação';
+
+                return UI.div(
+                    'border rounded p-2 mb-2 bg-light',
+                    UI.div(
+                        'd-flex align-items-center justify-content-between mb-1',
+                        UI.div('d-flex align-items-center gap-2',
+                            r.statusBadge(AppApi.esc(aba.nome) + ' → ' + catTxt, catTone, 'producao-count-pill') +
+                            UI.small(aba.linhas + ' linha(s) lida(s)', 'text-muted')
+                        ) +
+                        UI.small('Confirme se as colunas em R$ abaixo estão corretas', 'text-muted d-none d-md-inline')
+                    ) +
+                    UI.div(
+                        'row g-2',
+                        buildColSelect('orcado', 'Coluna Orçado (R$)') +
+                        buildColSelect('medido', 'Coluna Medido Acumulado (R$)') +
+                        buildColSelect('mes', 'Coluna Produção no Mês (R$)')
+                    )
+                );
+            }).join('');
 
             let res = parsed.resumo;
             let resumoGrid = UI.div(
@@ -2372,7 +2606,7 @@ class ProducaoView extends View
                 : UI.small('Todos os ' + parsed.itens.length + ' itens prontos para importação.', 'text-muted d-block mt-2');
 
             $box.html(
-                UI.div('d-flex align-items-center flex-wrap gap-2 mb-2', badgesAbas) +
+                mappingRowsHtml +
                 avisosHtml +
                 resumoGrid +
                 tabelaPreview +
