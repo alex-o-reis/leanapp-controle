@@ -6,10 +6,15 @@ description: Base schema, REST endpoints, frontend services (AppApi, AppDemoStor
 # LeanApp Controle Domain
 
 ## Starter Schema & Endpoints (SQLite / MySQL)
-- Tables: `users`, `bases` (`codigo`, `nome`, `logo_path`, `ativo`), `obras` (`base_id`, `nome`, `coordenador`, `gerente`, `meta_percentual`, `ativo`).
+- Tables:
+  - `users`
+  - `bases` (`codigo`, `nome`, `logo_path`, `ativo`)
+  - `obras` (`base_id`, `nome`, `coordenador`, `gerente`, `meta_percentual`, `ativo`)
+  - `producao_nos` (`obra_id`, `categoria`, `parent_id`, `codigo`, `codigo_composicao`, `nome`, `unidade`, `status`, `progresso`, `valor_orcado`, `valor_medido_acumulado`, `valor_medido_mes`, `competencia`, `ordem`, `observacoes`)
 - REST endpoints:
   - `GET/POST/PUT/DELETE /bases`
   - `GET/POST/PUT/DELETE /obras`
+  - `GET/POST/PUT/DELETE /producao` (suporta `obra_id` e `categoria=todas|habitacao|infra`)
   - `GET /dashboard`
 
 ## Frontend Services

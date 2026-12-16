@@ -5,7 +5,8 @@ require_once __DIR__ . '/../../kore/Model.php';
 
 /**
  * Controller REST de Produção — Gerencia os nós hierárquicos das árvores
- * de Habitação e Infra vinculados a cada Obra.
+ * de Habitação e Infra vinculados a cada Obra, incluindo valores físico-financeiros
+ * (orçado, medido acumulado, produção no mês, composição, unidade e competência).
  */
 class Producao extends Controller
 {
@@ -51,11 +52,11 @@ class Producao extends Controller
             $params[] = (int) $obraId;
         }
 
-        $categoria = $this->request->get('categoria');
-        if ($categoria !== null && $categoria !== '')
+        $categoria = strtolower(trim((string) ($this->request->get('categoria') ?? '')));
+        if ($categoria !== '' && $categoria !== 'todas')
         {
             $where[] = 'p.categoria = ?';
-            $params[] = strtolower(trim((string) $categoria));
+            $params[] = $categoria;
         }
 
         $sql = "SELECT p.*, o.nome AS obra_nome
@@ -114,17 +115,32 @@ class Producao extends Controller
         }
 
         $codigo = trim((string) ($data['codigo'] ?? ''));
+        $codigoComposicao = trim((string) ($data['codigo_composicao'] ?? ''));
+        $unidade = strtoupper(trim((string) ($data['unidade'] ?? '')));
+        $competencia = trim((string) ($data['competencia'] ?? ''));
+
+        $valorOrcado = $this->parseMoney($data['valor_orcado'] ?? 0);
+        $valorMedidoAcumulado = $this->parseMoney($data['valor_medido_acumulado'] ?? 0);
+        $valorMedidoMes = $this->parseMoney($data['valor_medido_mes'] ?? 0);
+
         $status = strtolower(trim((string) ($data['status'] ?? 'nao_iniciado')));
         if (!in_array($status, self::STATUS_VALIDOS, true))
         {
             $status = 'nao_iniciado';
         }
 
-        $progresso = isset($data['progresso']) && $data['progresso'] !== ''
-            ? max(0.0, min(100.0, (float) $data['progresso']))
-            : 0.0;
+        if ($valorOrcado > 0)
+        {
+            $progresso = round(min(999.99, ($valorMedidoAcumulado / $valorOrcado) * 100.0), 2);
+        }
+        else
+        {
+            $progresso = isset($data['progresso']) && $data['progresso'] !== ''
+                ? max(0.0, min(100.0, (float) $data['progresso']))
+                : 0.0;
+        }
 
-        if ($status === 'concluido' && $progresso < 100.0 && !isset($data['progresso']))
+        if ($status === 'concluido' && $progresso < 100.0 && $valorOrcado <= 0 && !isset($data['progresso']))
         {
             $progresso = 100.0;
         }
@@ -133,9 +149,16 @@ class Producao extends Controller
         $observacoes = trim((string) ($data['observacoes'] ?? ''));
 
         Model::query(
-            "INSERT INTO producao_nos (obra_id, categoria, parent_id, codigo, nome, status, progresso, ordem, observacoes)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [$obraId, $categoria, $parentId, $codigo, $nome, $status, $progresso, $ordem, $observacoes]
+            "INSERT INTO producao_nos (
+                obra_id, categoria, parent_id, codigo, codigo_composicao, nome, unidade,
+                status, progresso, valor_orcado, valor_medido_acumulado, valor_medido_mes,
+                competencia, ordem, observacoes
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                $obraId, $categoria, $parentId, $codigo, $codigoComposicao, $nome, $unidade,
+                $status, $progresso, $valorOrcado, $valorMedidoAcumulado, $valorMedidoMes,
+                $competencia, $ordem, $observacoes
+            ]
         );
 
         $created = Model::query("SELECT * FROM producao_nos ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
@@ -187,15 +210,42 @@ class Producao extends Controller
         }
 
         $codigo = array_key_exists('codigo', $data) ? trim((string) $data['codigo']) : (string) ($atual['codigo'] ?? '');
+        $codigoComposicao = array_key_exists('codigo_composicao', $data)
+            ? trim((string) $data['codigo_composicao'])
+            : (string) ($atual['codigo_composicao'] ?? '');
+        $unidade = array_key_exists('unidade', $data)
+            ? strtoupper(trim((string) $data['unidade']))
+            : (string) ($atual['unidade'] ?? '');
+        $competencia = array_key_exists('competencia', $data)
+            ? trim((string) $data['competencia'])
+            : (string) ($atual['competencia'] ?? '');
+
+        $valorOrcado = array_key_exists('valor_orcado', $data)
+            ? $this->parseMoney($data['valor_orcado'])
+            : (float) ($atual['valor_orcado'] ?? 0);
+        $valorMedidoAcumulado = array_key_exists('valor_medido_acumulado', $data)
+            ? $this->parseMoney($data['valor_medido_acumulado'])
+            : (float) ($atual['valor_medido_acumulado'] ?? 0);
+        $valorMedidoMes = array_key_exists('valor_medido_mes', $data)
+            ? $this->parseMoney($data['valor_medido_mes'])
+            : (float) ($atual['valor_medido_mes'] ?? 0);
+
         $status = strtolower(trim((string) ($data['status'] ?? $atual['status'])));
         if (!in_array($status, self::STATUS_VALIDOS, true))
         {
             $status = $atual['status'];
         }
 
-        $progresso = array_key_exists('progresso', $data) && $data['progresso'] !== ''
-            ? max(0.0, min(100.0, (float) $data['progresso']))
-            : (float) $atual['progresso'];
+        if ($valorOrcado > 0)
+        {
+            $progresso = round(min(999.99, ($valorMedidoAcumulado / $valorOrcado) * 100.0), 2);
+        }
+        else
+        {
+            $progresso = array_key_exists('progresso', $data) && $data['progresso'] !== ''
+                ? max(0.0, min(100.0, (float) $data['progresso']))
+                : (float) $atual['progresso'];
+        }
 
         $ordem = array_key_exists('ordem', $data) && $data['ordem'] !== ''
             ? (int) $data['ordem']
@@ -207,9 +257,15 @@ class Producao extends Controller
 
         Model::query(
             "UPDATE producao_nos
-             SET categoria = ?, parent_id = ?, codigo = ?, nome = ?, status = ?, progresso = ?, ordem = ?, observacoes = ?, updated_at = CURRENT_TIMESTAMP
+             SET categoria = ?, parent_id = ?, codigo = ?, codigo_composicao = ?, nome = ?, unidade = ?,
+                 status = ?, progresso = ?, valor_orcado = ?, valor_medido_acumulado = ?, valor_medido_mes = ?,
+                 competencia = ?, ordem = ?, observacoes = ?, updated_at = CURRENT_TIMESTAMP
              WHERE id = ?",
-            [$categoria, $parentId, $codigo, $nome, $status, $progresso, $ordem, $observacoes, $nodeId]
+            [
+                $categoria, $parentId, $codigo, $codigoComposicao, $nome, $unidade,
+                $status, $progresso, $valorOrcado, $valorMedidoAcumulado, $valorMedidoMes,
+                $competencia, $ordem, $observacoes, $nodeId
+            ]
         );
 
         $updated = Model::query("SELECT * FROM producao_nos WHERE id = ? LIMIT 1", [$nodeId])->fetch(PDO::FETCH_ASSOC);
@@ -241,6 +297,32 @@ class Producao extends Controller
             'message' => 'Item removido com sucesso.',
             'deleted_count' => count($idsToDelete)
         ]);
+    }
+
+    /**
+     * Normaliza valores monetários positivos recebidos da requisição.
+     */
+    private function parseMoney($value): float
+    {
+        if ($value === null || $value === '')
+        {
+            return 0.0;
+        }
+        if (is_string($value))
+        {
+            $clean = trim(str_replace(['R$', ' '], '', $value));
+            if (strpos($clean, ',') !== false && strpos($clean, '.') !== false)
+            {
+                $clean = str_replace('.', '', $clean);
+                $clean = str_replace(',', '.', $clean);
+            }
+            elseif (strpos($clean, ',') !== false)
+            {
+                $clean = str_replace(',', '.', $clean);
+            }
+            $value = $clean;
+        }
+        return max(0.0, round((float) $value, 2));
     }
 
     /**

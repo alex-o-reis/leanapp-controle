@@ -7,12 +7,12 @@ class AppDemoStore
     static STORAGE_KEY = 'leanapp_controle_demo_db_v1';
 
     /**
-     * Gera os nós iniciais das árvores de Habitação e Infra para uma obra demo.
+     * Gera os nós iniciais físico-financeiros das árvores de Habitação e Infra para uma obra demo.
      */
     static buildDefaultProducaoNos(obraId, seqObj)
     {
         let items = [];
-        let add = function(categoria, parentId, codigo, nome, status, progresso, ordem, observacoes)
+        let add = function(categoria, parentId, codigo, nome, status, progresso, ordem, observacoes, fin = {})
         {
             let id = seqObj.producao_nos++;
             items.push({
@@ -21,9 +21,15 @@ class AppDemoStore
                 categoria: categoria,
                 parent_id: parentId,
                 codigo: codigo,
+                codigo_composicao: fin.comp || '',
                 nome: nome,
+                unidade: fin.un || '',
                 status: status,
                 progresso: progresso,
+                valor_orcado: fin.orc || 0,
+                valor_medido_acumulado: fin.med || 0,
+                valor_medido_mes: fin.mes || 0,
+                competencia: fin.competencia || '2026-11',
                 ordem: ordem,
                 observacoes: observacoes || ''
             });
@@ -32,41 +38,85 @@ class AppDemoStore
 
         // Árvore de Habitação
         let blocoA = add('habitacao', null, 'HAB-01', 'Bloco A', 'em_andamento', 65, 1, 'Bloco residencial principal com 8 pavimentos.');
-        add('habitacao', blocoA, 'HAB-01.1', 'Fundação e Infraestrutura do Bloco', 'concluido', 100, 1, 'Estacas e blocos de coroamento concluídos.');
+        add('habitacao', blocoA, 'HAB-01.1', 'Fundação e Infraestrutura do Bloco', 'concluido', 100, 1, 'Estacas e blocos de coroamento concluídos.', { comp: 'C.101', un: 'M3', orc: 1450000, med: 1450000, mes: 0 });
         let estA = add('habitacao', blocoA, 'HAB-01.2', 'Estrutura e Alvenaria', 'em_andamento', 70, 2, 'Execução dos pavimentos tipo em andamento.');
-        add('habitacao', estA, 'HAB-01.2.1', '1º ao 4º Pavimento', 'concluido', 100, 1, 'Lajes e alvenaria finalizadas.');
-        add('habitacao', estA, 'HAB-01.2.2', '5º ao 8º Pavimento', 'em_andamento', 40, 2, 'Concretagem da laje do 6º pavimento em execução.');
-        add('habitacao', blocoA, 'HAB-01.3', 'Instalações e Acabamentos', 'em_andamento', 25, 3, 'Prumadas hidráulicas e elétricas iniciadas.');
+        add('habitacao', estA, 'HAB-01.2.1', '1º ao 4º Pavimento', 'concluido', 100, 1, 'Lajes e alvenaria finalizadas.', { comp: 'C.210', un: 'M2', orc: 2680000, med: 2680000, mes: 0 });
+        add('habitacao', estA, 'HAB-01.2.2', '5º ao 8º Pavimento', 'em_andamento', 40, 2, 'Concretagem da laje do 6º pavimento em execução.', { comp: 'C.215', un: 'M2', orc: 2950000, med: 1180000, mes: 142500 });
+        add('habitacao', blocoA, 'HAB-01.3', 'Instalações e Acabamentos', 'em_andamento', 25, 3, 'Prumadas hidráulicas e elétricas iniciadas.', { comp: 'C.340', un: 'M2', orc: 2100000, med: 525000, mes: 68400 });
 
         let blocoB = add('habitacao', null, 'HAB-02', 'Bloco B', 'em_andamento', 47, 2, 'Segundo bloco residencial do empreendimento.');
-        add('habitacao', blocoB, 'HAB-02.1', 'Fundação', 'concluido', 100, 1, 'Fundação liberada para superestrutura.');
-        add('habitacao', blocoB, 'HAB-02.2', 'Estrutura', 'em_andamento', 40, 2, 'Pilares e vigas do 3º pavimento.');
-        add('habitacao', blocoB, 'HAB-02.3', 'Acabamentos', 'nao_iniciado', 0, 3, 'Previsto após conclusão da alvenaria.');
+        add('habitacao', blocoB, 'HAB-02.1', 'Fundação', 'concluido', 100, 1, 'Fundação liberada para superestrutura.', { comp: 'C.102', un: 'M3', orc: 1220000, med: 1220000, mes: 0 });
+        add('habitacao', blocoB, 'HAB-02.2', 'Estrutura', 'em_andamento', 40, 2, 'Pilares e vigas do 3º pavimento.', { comp: 'C.218', un: 'M2', orc: 3850000, med: 1540000, mes: 185000 });
+        add('habitacao', blocoB, 'HAB-02.3', 'Acabamentos', 'nao_iniciado', 0, 3, 'Previsto após conclusão da alvenaria.', { comp: 'C.355', un: 'M2', orc: 1950000, med: 0, mes: 0 });
 
         let areasComuns = add('habitacao', null, 'HAB-03', 'Áreas Comuns', 'nao_iniciado', 0, 3, 'Edificações de apoio e convivência.');
-        add('habitacao', areasComuns, 'HAB-03.1', 'Portaria e Guarita', 'nao_iniciado', 0, 1, '');
-        add('habitacao', areasComuns, 'HAB-03.2', 'Salão de Festas e Lazer', 'nao_iniciado', 0, 2, '');
+        add('habitacao', areasComuns, 'HAB-03.1', 'Portaria e Guarita', 'nao_iniciado', 0, 1, '', { comp: 'C.401', un: 'VB', orc: 320000, med: 0, mes: 0 });
+        add('habitacao', areasComuns, 'HAB-03.2', 'Salão de Festas e Lazer', 'nao_iniciado', 0, 2, '', { comp: 'C.412', un: 'M2', orc: 680000, med: 0, mes: 0 });
 
         // Árvore de Infra
         let terra = add('infra', null, 'INF-01', 'Terraplenagem', 'concluido', 100, 1, 'Movimentação de terra e platôs concluídos.');
-        add('infra', terra, 'INF-01.1', 'Limpeza e Corte/Aterro', 'concluido', 100, 1, '');
-        add('infra', terra, 'INF-01.2', 'Compactação e Regularização', 'concluido', 100, 2, 'Ensaios de grau de compactação aprovados.');
+        add('infra', terra, 'INF-01.1', 'Limpeza e Corte/Aterro', 'concluido', 100, 1, '', { comp: 'C.501', un: 'M3', orc: 340000, med: 340000, mes: 0 });
+        add('infra', terra, 'INF-01.2', 'Compactação e Regularização', 'concluido', 100, 2, 'Ensaios de grau de compactação aprovados.', { comp: 'C.504', un: 'M2', orc: 214269.10, med: 214269.10, mes: 0 });
 
         let dren = add('infra', null, 'INF-02', 'Drenagem Pluvial', 'em_andamento', 75, 2, 'Rede principal de águas pluviais.');
-        add('infra', dren, 'INF-02.1', 'Galerias e Tubulações', 'concluido', 100, 1, 'Assentamento concluído.');
-        add('infra', dren, 'INF-02.2', 'Bocas de Lobo e Poços de Visita', 'em_andamento', 50, 2, 'Execução das caixas no trecho sul.');
+        add('infra', dren, 'INF-02.1', 'Galerias e Tubulações', 'concluido', 100, 1, 'Assentamento concluído.', { comp: 'C.520', un: 'M', orc: 420000, med: 420000, mes: 0 });
+        add('infra', dren, 'INF-02.2', 'Bocas de Lobo e Poços de Visita', 'em_andamento', 50, 2, 'Execução das caixas no trecho sul.', { comp: 'C.525', un: 'UN', orc: 185000, med: 92500, mes: 18500 });
 
         let san = add('infra', null, 'INF-03', 'Redes de Água e Esgoto', 'em_andamento', 45, 3, 'Saneamento interno e interligações.');
-        add('infra', san, 'INF-03.1', 'Rede de Abastecimento de Água', 'em_andamento', 60, 1, '');
-        add('infra', san, 'INF-03.2', 'Rede Coletora de Esgoto', 'em_andamento', 30, 2, '');
+        add('infra', san, 'INF-03.1', 'Rede de Abastecimento de Água', 'em_andamento', 60, 1, '', { comp: 'C.540', un: 'M', orc: 290000, med: 174000, mes: 24600 });
+        add('infra', san, 'INF-03.2', 'Rede Coletora de Esgoto', 'em_andamento', 30, 2, '', { comp: 'C.545', un: 'M', orc: 310000, med: 93000, mes: 15400 });
 
         let pav = add('infra', null, 'INF-04', 'Pavimentação e Vias', 'nao_iniciado', 0, 4, 'Aguardando conclusão das valas de saneamento.');
-        add('infra', pav, 'INF-04.1', 'Guias, Sarjetas e Base', 'nao_iniciado', 0, 1, '');
-        add('infra', pav, 'INF-04.2', 'Capa Asfáltica / Intertravado', 'nao_iniciado', 0, 2, '');
+        add('infra', pav, 'INF-04.1', 'Guias, Sarjetas e Base', 'nao_iniciado', 0, 1, '', { comp: 'C.560', un: 'M', orc: 260000, med: 0, mes: 0 });
+        add('infra', pav, 'INF-04.2', 'Capa Asfáltica / Intertravado', 'nao_iniciado', 0, 2, '', { comp: 'C.565', un: 'M2', orc: 410000, med: 0, mes: 0 });
 
-        add('infra', null, 'INF-05', 'Energia e Iluminação Pública', 'nao_iniciado', 0, 5, 'Rede elétrica externa e postes de iluminação.');
+        add('infra', null, 'INF-05', 'Energia e Iluminação Pública', 'nao_iniciado', 0, 5, 'Rede elétrica externa e postes de iluminação.', { comp: 'C.590', un: 'VB', orc: 380000, med: 0, mes: 0 });
 
         return items;
+    }
+
+    /**
+     * Atualiza registros antigos do localStorage sem valores físico-financeiros para a versão atual.
+     */
+    static upgradeLegacyProducaoNos(list)
+    {
+        let defaults = {
+            'HAB-01.1':   { comp: 'C.101', un: 'M3', orc: 1450000, med: 1450000, mes: 0 },
+            'HAB-01.2.1': { comp: 'C.210', un: 'M2', orc: 2680000, med: 2680000, mes: 0 },
+            'HAB-01.2.2': { comp: 'C.215', un: 'M2', orc: 2950000, med: 1180000, mes: 142500 },
+            'HAB-01.3':   { comp: 'C.340', un: 'M2', orc: 2100000, med: 525000,  mes: 68400 },
+            'HAB-02.1':   { comp: 'C.102', un: 'M3', orc: 1220000, med: 1220000, mes: 0 },
+            'HAB-02.2':   { comp: 'C.218', un: 'M2', orc: 3850000, med: 1540000, mes: 185000 },
+            'HAB-02.3':   { comp: 'C.355', un: 'M2', orc: 1950000, med: 0,       mes: 0 },
+            'HAB-03.1':   { comp: 'C.401', un: 'VB', orc: 320000,  med: 0,       mes: 0 },
+            'HAB-03.2':   { comp: 'C.412', un: 'M2', orc: 680000,  med: 0,       mes: 0 },
+            'INF-01.1':   { comp: 'C.501', un: 'M3', orc: 340000,  med: 340000,  mes: 0 },
+            'INF-01.2':   { comp: 'C.504', un: 'M2', orc: 214269.10, med: 214269.10, mes: 0 },
+            'INF-02.1':   { comp: 'C.520', un: 'M',  orc: 420000,  med: 420000,  mes: 0 },
+            'INF-02.2':   { comp: 'C.525', un: 'UN', orc: 185000,  med: 92500,   mes: 18500 },
+            'INF-03.1':   { comp: 'C.540', un: 'M',  orc: 290000,  med: 174000,  mes: 24600 },
+            'INF-03.2':   { comp: 'C.545', un: 'M',  orc: 310000,  med: 93000,   mes: 15400 },
+            'INF-04.1':   { comp: 'C.560', un: 'M',  orc: 260000,  med: 0,       mes: 0 },
+            'INF-04.2':   { comp: 'C.565', un: 'M2', orc: 410000,  med: 0,       mes: 0 },
+            'INF-05':     { comp: 'C.590', un: 'VB', orc: 380000,  med: 0,       mes: 0 }
+        };
+
+        let mudou = false;
+        list.forEach(function(n)
+        {
+            if (n.valor_orcado === undefined)
+            {
+                let d = defaults[n.codigo || ''] || null;
+                n.codigo_composicao = d ? d.comp : '';
+                n.unidade = d ? d.un : '';
+                n.valor_orcado = d ? d.orc : 0;
+                n.valor_medido_acumulado = d ? d.med : 0;
+                n.valor_medido_mes = d ? d.mes : 0;
+                n.competencia = '2026-11';
+                mudou = true;
+            }
+        });
+        return mudou;
     }
 
     static ensureDb()
@@ -93,6 +143,10 @@ class AppDemoStore
                                 AppDemoStore.buildDefaultProducaoNos(o.id, parsed.seq)
                             );
                         });
+                        AppDemoStore.saveDb(parsed);
+                    }
+                    else if (AppDemoStore.upgradeLegacyProducaoNos(parsed.producao_nos))
+                    {
                         AppDemoStore.saveDb(parsed);
                     }
                     return parsed;
@@ -310,7 +364,7 @@ class AppDemoStore
                 {
                     list = list.filter(function(n) { return Number(n.obra_id) === Number(data.obra_id); });
                 }
-                if (data && data.categoria)
+                if (data && data.categoria && String(data.categoria).toLowerCase() !== 'todas')
                 {
                     list = list.filter(function(n) { return n.categoria === String(data.categoria).toLowerCase(); });
                 }
@@ -329,15 +383,26 @@ class AppDemoStore
                 if (!nome) { throw new Error('Informe o nome do item de produção.'); }
                 if (categoria !== 'habitacao' && categoria !== 'infra') { throw new Error('Categoria inválida.'); }
 
+                let orc = Math.max(0, Number((data && data.valor_orcado) || 0));
+                let med = Math.max(0, Number((data && data.valor_medido_acumulado) || 0));
+                let mes = Math.max(0, Number((data && data.valor_medido_mes) || 0));
+                let prog = orc > 0 ? Math.min(999.99, Math.round(((med / orc) * 100) * 100) / 100) : Math.max(0, Math.min(100, Number((data && data.progresso) || 0)));
+
                 let item = {
                     id: db.seq.producao_nos++,
                     obra_id: Number((data && data.obra_id) || 0),
                     categoria: categoria,
                     parent_id: (data && data.parent_id) ? Number(data.parent_id) : null,
                     codigo: String((data && data.codigo) || '').trim(),
+                    codigo_composicao: String((data && data.codigo_composicao) || '').trim(),
                     nome: nome,
+                    unidade: String((data && data.unidade) || '').trim().toUpperCase(),
                     status: String((data && data.status) || 'nao_iniciado'),
-                    progresso: Math.max(0, Math.min(100, Number((data && data.progresso) || 0))),
+                    progresso: prog,
+                    valor_orcado: orc,
+                    valor_medido_acumulado: med,
+                    valor_medido_mes: mes,
+                    competencia: String((data && data.competencia) || '2026-11').trim(),
                     ordem: Number((data && data.ordem) || 0),
                     observacoes: String((data && data.observacoes) || '').trim()
                 };
@@ -350,13 +415,26 @@ class AppDemoStore
                 let idx = db.producao_nos.findIndex(function(n) { return Number(n.id) === id; });
                 if (idx < 0) { throw new Error('Item de produção não encontrado.'); }
                 let atual = db.producao_nos[idx];
+                let orc = (data && data.valor_orcado !== undefined) ? Math.max(0, Number(data.valor_orcado || 0)) : Number(atual.valor_orcado || 0);
+                let med = (data && data.valor_medido_acumulado !== undefined) ? Math.max(0, Number(data.valor_medido_acumulado || 0)) : Number(atual.valor_medido_acumulado || 0);
+                let mes = (data && data.valor_medido_mes !== undefined) ? Math.max(0, Number(data.valor_medido_mes || 0)) : Number(atual.valor_medido_mes || 0);
+                let prog = orc > 0
+                    ? Math.min(999.99, Math.round(((med / orc) * 100) * 100) / 100)
+                    : ((data && data.progresso !== undefined) ? Math.max(0, Math.min(100, Number(data.progresso))) : atual.progresso);
+
                 db.producao_nos[idx] = Object.assign({}, atual, {
                     categoria: String((data && data.categoria) || atual.categoria).toLowerCase(),
                     parent_id: (data && data.parent_id !== undefined) ? (data.parent_id ? Number(data.parent_id) : null) : atual.parent_id,
                     codigo: (data && data.codigo !== undefined) ? String(data.codigo).trim() : atual.codigo,
+                    codigo_composicao: (data && data.codigo_composicao !== undefined) ? String(data.codigo_composicao).trim() : (atual.codigo_composicao || ''),
                     nome: String((data && data.nome) || atual.nome).trim(),
+                    unidade: (data && data.unidade !== undefined) ? String(data.unidade).trim().toUpperCase() : (atual.unidade || ''),
                     status: String((data && data.status) || atual.status),
-                    progresso: (data && data.progresso !== undefined) ? Math.max(0, Math.min(100, Number(data.progresso))) : atual.progresso,
+                    progresso: prog,
+                    valor_orcado: orc,
+                    valor_medido_acumulado: med,
+                    valor_medido_mes: mes,
+                    competencia: (data && data.competencia !== undefined) ? String(data.competencia).trim() : (atual.competencia || '2026-11'),
                     ordem: (data && data.ordem !== undefined) ? Number(data.ordem) : atual.ordem,
                     observacoes: (data && data.observacoes !== undefined) ? String(data.observacoes).trim() : atual.observacoes
                 });

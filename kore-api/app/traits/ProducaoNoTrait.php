@@ -18,4 +18,10 @@ trait ProducaoNoTrait
     public $OBSERVACOES;
     public $CREATED_AT;
     public $UPDATED_AT;
+    public $CODIGO_COMPOSICAO;
+    public $UNIDADE;
+    public $VALOR_ORCADO = 0.00;
+    public $VALOR_MEDIDO_ACUMULADO = 0.00;
+    public $VALOR_MEDIDO_MES = 0.00;
+    public $COMPETENCIA;
 }

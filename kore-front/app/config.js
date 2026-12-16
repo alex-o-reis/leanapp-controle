@@ -22,6 +22,7 @@ const KoreConfig = {
             icon: 'bi-bricks',
             type: 'submenu',
             children: [
+                { title: 'Consolidado', url: '#/producao/todas', icon: 'bi-grid-1x2-fill' },
                 { title: 'Habitação', url: '#/producao/habitacao', icon: 'bi-house-door-fill' },
                 { title: 'Infra', url: '#/producao/infra', icon: 'bi-signpost-split-fill' }
             ]

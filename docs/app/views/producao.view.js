@@ -1,38 +1,52 @@
 /**
- * ProducaoView — Telas independentes de Produção (Habitação e Infra) do módulo LeanApp Controle.
- * Acessadas pelo submenu retrátil "Produção" na sidebar esquerda:
- *   - #/producao/habitacao -> Janela exclusiva da árvore de Habitação
- *   - #/producao/infra     -> Janela exclusiva da árvore de Infra
+ * ProducaoView — Painel Executivo e Árvores Físico-Financeiras de Produção
+ * (Consolidado, Habitação e Infra) do módulo LeanApp Controle.
+ *
+ * Rotas suportadas pelo submenu retrátil "Produção":
+ *   - #/producao/todas     -> Visão Consolidada (Habitação + Infra)
+ *   - #/producao/habitacao -> Janela focada em Habitação
+ *   - #/producao/infra     -> Janela focada em Infra
  *
  * Construída 100% via UI.* e LeanAppRenderer (zero HTML cru).
  */
 class ProducaoView extends View
 {
     static ultimaObraId = null;
+    static ocultarValores = false;
 
     constructor(params = {})
     {
         super(params);
-        let cat = String((params && params.categoria) || 'habitacao').toLowerCase();
-        this.categoria = cat === 'infra' ? 'infra' : 'habitacao';
+        let cat = String((params && params.categoria) || 'todas').toLowerCase();
+        this.categoria = (cat === 'habitacao' || cat === 'infra') ? cat : 'todas';
         this.obras = [];
         this.obraIdSelecionada = null;
-        this.nos = [];
+        this.todosNos = [];
         this.selectedNodeId = null;
         this.panelAberto = true;
-        this.termoBusca = '';
+        this.termoBuscaArvore = '';
         this.expandedNodes = {};
+        this.sectionCollapsed = { habitacao: false, infra: false };
+
+        // Estado dos filtros da tabela geral "Detalhamento das tarefas"
+        this.filtroBuscaTarefas = '';
+        this.filtroFrenteId = '';
+        this.filtroStatusTarefas = '';
+        this.ordenacaoTarefas = 'arvore';
+        this.somenteFolhas = true;
+        this.limiteTarefas = 15;
 
         this.renderShell();
         this.carregarInicial();
     }
 
     /**
-     * Retorna os metadados visuais (título, ícone, tom e hash) da janela ativa (Habitação ou Infra).
+     * Retorna os metadados visuais (título, ícone, tom e hash) do escopo ativo.
      */
-    getCategoriaMeta()
+    getCategoriaMeta(catKey = null)
     {
-        if (this.categoria === 'infra')
+        let key = catKey || this.categoria;
+        if (key === 'infra')
         {
             return {
                 key: 'infra',
@@ -41,23 +55,80 @@ class ProducaoView extends View
                 icone: 'bi-signpost-split-fill',
                 tone: 'info',
                 hash: '#/producao/infra',
-                ajuda: 'Acompanhe e gerencie a árvore de Infraestrutura da obra selecionada.'
+                ajuda: 'Acompanhe o avanço físico-financeiro, frentes e tarefas de Infraestrutura da obra selecionada.'
+            };
+        }
+        if (key === 'habitacao')
+        {
+            return {
+                key: 'habitacao',
+                titulo: 'Habitação',
+                tituloPagina: 'Produção — Habitação',
+                icone: 'bi-house-door-fill',
+                tone: 'navy',
+                hash: '#/producao/habitacao',
+                ajuda: 'Acompanhe o avanço físico-financeiro, frentes e tarefas de Habitação da obra selecionada.'
             };
         }
 
         return {
-            key: 'habitacao',
-            titulo: 'Habitação',
-            tituloPagina: 'Produção — Habitação',
-            icone: 'bi-house-door-fill',
-            tone: 'navy',
-            hash: '#/producao/habitacao',
-            ajuda: 'Acompanhe e gerencie a árvore de Habitação da obra selecionada.'
+            key: 'todas',
+            titulo: 'Consolidado',
+            tituloPagina: 'Produção Acumulada',
+            icone: 'bi-grid-1x2-fill',
+            tone: 'primary',
+            hash: '#/producao/todas',
+            ajuda: 'Visão físico-financeira consolidada de Habitação e Infra com ranking por frente, árvore editável e detalhamento de tarefas.'
         };
     }
 
     /**
-     * Renderiza o esqueleto da janela ativa (header, KPIs, área principal + árvore no painel direito e modal CRUD).
+     * Retorna a obra atualmente selecionada no filtro superior.
+     */
+    getObraAtual()
+    {
+        let id = Number(this.obraIdSelecionada || 0);
+        return this.obras.find(function(o) { return Number(o.id) === id; }) || null;
+    }
+
+    /**
+     * Retorna a competência predominante dos nós da obra (ou mês atual como fallback).
+     */
+    getCompetenciaAtual()
+    {
+        let nosEscopo = this.getNosEscopo();
+        for (let i = 0; i < nosEscopo.length; i++)
+        {
+            if (nosEscopo[i].competencia)
+            {
+                return String(nosEscopo[i].competencia);
+            }
+        }
+        for (let j = 0; j < this.todosNos.length; j++)
+        {
+            if (this.todosNos[j].competencia)
+            {
+                return String(this.todosNos[j].competencia);
+            }
+        }
+        return AppApi.todayIso().substring(0, 7);
+    }
+
+    /**
+     * Retorna os nós filtrados pelo escopo ativo (todas, habitacao ou infra).
+     */
+    getNosEscopo(catKey = null)
+    {
+        let escopo = catKey || this.categoria;
+        if (escopo === 'todas')
+        {
+            return this.todosNos;
+        }
+        return this.todosNos.filter(function(n) { return n.categoria === escopo; });
+    }
+
+    /**
+     * Renderiza o esqueleto completo da tela de Produção.
      */
     renderShell()
     {
@@ -65,10 +136,52 @@ class ProducaoView extends View
         let meta = this.getCategoriaMeta();
         AppApi.setPageTitle(meta.tituloPagina, meta.hash);
 
+        let scopeSwitcher = UI.div(
+            'producao-scope-segmented',
+            UI.element('button', {
+                type: 'button',
+                class: 'producao-scope-btn' + (this.categoria === 'todas' ? ' is-active' : ''),
+                'data-scope': 'todas'
+            }, 'Todas as abas') +
+            UI.element('button', {
+                type: 'button',
+                class: 'producao-scope-btn' + (this.categoria === 'habitacao' ? ' is-active' : ''),
+                'data-scope': 'habitacao'
+            }, 'Habitação') +
+            UI.element('button', {
+                type: 'button',
+                class: 'producao-scope-btn' + (this.categoria === 'infra' ? ' is-active' : ''),
+                'data-scope': 'infra'
+            }, 'Infra')
+        );
+
+        let privLabel = ProducaoView.ocultarValores ? 'Mostrar valores' : 'Ocultar valores';
+        let privIcon = ProducaoView.ocultarValores ? 'bi-eye' : 'bi-eye-slash';
+
         let headerActions =
             UI.div('d-flex align-items-center gap-2',
                 UI.span('small fw-semibold text-muted d-none d-sm-inline', 'Obra:') +
                 r.nativeSelect('producao-obra-select', '', [{ value: '', text: 'Carregando obras...' }], false, 'form-select-sm producao-obra-select')
+            ) +
+            UI.span('producao-comp-pill', UI.icon('bi-calendar3') + UI.span('', 'Base · —', { id: 'producao-comp-label' })) +
+            scopeSwitcher +
+            UI.button(
+                'btn-toggle-privacidade',
+                UI.icon(privIcon, 'me-1') + UI.span('', privLabel, { id: 'label-toggle-privacidade' }),
+                ProducaoView.ocultarValores ? 'btn-navy btn-sm' : 'btn-outline-secondary btn-sm',
+                { title: 'Desfocar valores monetários (R$) mantendo percentuais visíveis' }
+            ) +
+            UI.button(
+                'btn-exportar-csv-producao',
+                UI.icon('bi-download', 'me-1') + 'CSV',
+                'btn-outline-secondary btn-sm',
+                { title: 'Exportar tarefas filtradas em CSV' }
+            ) +
+            UI.button(
+                'btn-imprimir-producao',
+                UI.icon('bi-printer'),
+                'btn-outline-secondary btn-sm',
+                { title: 'Imprimir ou salvar PDF do relatório de Produção' }
             ) +
             UI.button(
                 'btn-toggle-arvore-direita',
@@ -77,17 +190,34 @@ class ProducaoView extends View
                 { title: 'Recolher ou expandir o painel da árvore à direita' }
             );
 
+        let printHeaderSlot = UI.div('', '', { id: 'producao-print-header' });
         let header = r.pageHeader(meta.tituloPagina, meta.ajuda, headerActions);
-        let kpiRow = UI.div('row g-3 mb-3', '', { id: 'producao-kpis' });
+        let kpiRow = UI.div('row g-3 mb-2', '', { id: 'producao-kpis' });
 
-        // Área principal à esquerda (detalhes do item selecionado)
+        let noticeStrip = UI.div(
+            'producao-notice-strip mb-3',
+            UI.icon('bi-info-circle-fill text-primary flex-shrink-0') +
+            UI.span(
+                '',
+                'Este painel acompanha ' + UI.strong('produção medida') +
+                ' consolidada pelas atividades finais para evitar dupla contagem entre grupos e subitens. Os valores não indicam pagamentos, recebimentos nem saldo de caixa.'
+            )
+        );
+
+        // Linha executiva: Avanço por frente (esquerda) + Resumo da medição (direita)
+        let executiveRow = UI.div(
+            'row g-3 mb-3',
+            UI.div('col-12 col-xl-8', UI.div('', '', { id: 'producao-frentes-container' })) +
+            UI.div('col-12 col-xl-4', UI.div('', '', { id: 'producao-resumo-container' }))
+        );
+
+        // Área de gestão hierárquica: Detalhes do item selecionado (esquerda) + Árvore lateral (direita)
         let mainPane = UI.div(
             'producao-main-pane',
-            UI.div('', UI.div('text-center text-muted py-5', 'Carregando dados de ' + meta.titulo + '...'), { id: 'producao-detail-container' }),
+            UI.div('', UI.div('text-center text-muted py-5', 'Carregando dados de Produção...'), { id: 'producao-detail-container' }),
             { id: 'producao-main-pane' }
         );
 
-        // Painel lateral direito exclusivo da árvore ativa (Habitação ou Infra)
         let treeSearchBar = UI.div(
             'producao-tree-search-wrap',
             UI.div(
@@ -97,7 +227,7 @@ class ProducaoView extends View
                     type: 'text',
                     id: 'producao-tree-search',
                     class: 'form-control border-start-0',
-                    placeholder: 'Filtrar itens de ' + meta.titulo + '...'
+                    placeholder: 'Filtrar árvore...'
                 })
             )
         );
@@ -114,7 +244,7 @@ class ProducaoView extends View
             UI.div(
                 'd-flex align-items-center gap-2',
                 UI.icon(meta.icone, 'producao-section-icon-' + meta.tone) +
-                UI.strong('Árvore de ' + meta.titulo, 'producao-tree-panel-title')
+                UI.strong(this.categoria === 'todas' ? 'Árvores da Obra' : 'Árvore de ' + meta.titulo, 'producao-tree-panel-title')
             ) +
             treeHeaderActions
         );
@@ -131,38 +261,67 @@ class ProducaoView extends View
             treePanelHeader + treePanelBody
         );
 
-        let workspace = UI.div('producao-workspace', mainPane + rightPanel, { id: 'producao-workspace' });
+        let workspace = UI.div('producao-workspace mb-3', mainPane + rightPanel, { id: 'producao-workspace' });
 
-        // Modal de criação e edição de nó da árvore ativa
+        // Tabela consolidada "Detalhamento das tarefas"
+        let tasksSection = UI.div('mb-3', '', { id: 'producao-tasks-container' });
+        let printFooterSlot = UI.div('', '', { id: 'producao-print-footer' });
+
+        // Modal de criação e edição físico-financeira de item
         let modalBody =
             UI.hidden('no-id', '') +
             UI.hidden('no-obra-id', '') +
             UI.hidden('no-parent-id', '') +
-            UI.hidden('no-categoria', meta.key) +
             UI.div('alert alert-light border py-2 px-3 mb-3 small', '', { id: 'no-contexto-info' }) +
-            UI.row(
-                UI.col(4, UI.input('text', 'no-codigo', false, 'Código (opcional)', '')) +
-                UI.col(8, UI.input('text', 'no-nome', true, 'Nome do Item', ''))
+            UI.div(
+                'row g-2 mb-1',
+                UI.col(4, r.nativeSelect('no-categoria-select', 'Árvore / Aba', [
+                    { value: 'habitacao', text: 'Habitação' },
+                    { value: 'infra', text: 'Infra' }
+                ], true)) +
+                UI.col(4, UI.input('text', 'no-codigo', false, 'Código WBS (ex.: 01.01)', '')) +
+                UI.col(4, UI.input('text', 'no-composicao', false, 'Composição (ex.: C.241)', ''))
             ) +
-            UI.row(
+            UI.div(
+                'row g-2 mb-1',
+                UI.col(8, UI.input('text', 'no-nome', true, 'Descrição / Nome do Item', '')) +
+                UI.col(2, UI.input('text', 'no-unidade', false, 'Unid.', '', false, '', 20)) +
+                UI.col(2, UI.input('number', 'no-ordem', false, 'Ordem', '0', false, '', null, 0, 9999, 1))
+            ) +
+            UI.div(
+                'row g-2 mb-1',
+                UI.col(4, UI.input('number', 'no-valor-orcado', false, 'Valor Orçado (R$)', '0', false, '', null, 0, 999999999, 0.01)) +
+                UI.col(4, UI.input('number', 'no-valor-medido', false, 'Medido Acumulado (R$)', '0', false, '', null, 0, 999999999, 0.01)) +
+                UI.col(4, UI.input('number', 'no-valor-mes', false, 'Produção no Mês (R$)', '0', false, '', null, 0, 999999999, 0.01))
+            ) +
+            UI.div(
+                'row g-2 mb-1',
                 UI.col(5, r.nativeSelect('no-status', 'Status', [
                     { value: 'nao_iniciado', text: 'Não iniciado' },
                     { value: 'em_andamento', text: 'Em andamento' },
                     { value: 'concluido', text: 'Concluído' },
                     { value: 'atrasado', text: 'Atrasado' }
                 ], true)) +
-                UI.col(4, UI.input('number', 'no-progresso', false, 'Avanço (%)', '0', false, '', null, 0, 100, 1)) +
-                UI.col(3, UI.input('number', 'no-ordem', false, 'Ordem', '0', false, '', null, 0, 9999, 1))
+                UI.col(3, UI.input('number', 'no-progresso', false, 'Avanço (%)', '0', false, '', null, 0, 999, 0.1)) +
+                UI.col(4, UI.input('month', 'no-competencia', false, 'Competência', ''))
             ) +
-            UI.textarea('Observações', 'no-observacoes', 3, '');
+            UI.small('Dica: quando o Valor Orçado for maior que zero, o Avanço (%) é calculado automaticamente por Medido ÷ Orçado.', 'text-muted d-block mb-2') +
+            UI.textarea('Observações', 'no-observacoes', 2, '');
 
         let modalFooter =
             UI.button('btn-cancelar-no', 'Cancelar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' }) +
             UI.button('btn-salvar-no', 'Salvar Item', 'btn-primary');
 
-        let modalNo = UI.modal('modal-producao-no', 'Item de ' + meta.titulo, modalBody, modalFooter);
+        let modalNo = UI.modal('modal-producao-no', 'Item de Produção', modalBody, modalFooter, 'modal-lg');
 
-        jQuery('.conteudo-interno').html(header + kpiRow + workspace + modalNo);
+        let rootClass = 'leanapp-has-print-header' + (ProducaoView.ocultarValores ? ' producao-hide-values' : '');
+        let rootHtml = UI.div(
+            rootClass,
+            printHeaderSlot + header + kpiRow + noticeStrip + executiveRow + workspace + tasksSection + printFooterSlot + modalNo,
+            { id: 'producao-root' }
+        );
+
+        jQuery('.conteudo-interno').html(rootHtml);
         this.bindEvents();
     }
 
@@ -183,8 +342,48 @@ class ProducaoView extends View
                 self.obraIdSelecionada = novaObra;
                 ProducaoView.ultimaObraId = novaObra;
                 self.selectedNodeId = null;
+                self.filtroFrenteId = '';
+                self.limiteTarefas = 15;
                 self.carregarProducao();
             }
+        });
+
+        // Troca de escopo segmentado (Todas as abas | Habitação | Infra)
+        jQuery(document).on('click.producaoView', '.producao-scope-btn, .producao-split-item', function()
+        {
+            let scope = String(jQuery(this).attr('data-scope') || 'todas').toLowerCase();
+            let alvo = '#/producao/' + scope;
+            if (window.location.hash !== alvo)
+            {
+                window.location.hash = alvo;
+            }
+        });
+
+        // Toggle de privacidade (Ocultar / Mostrar valores monetários R$)
+        jQuery(document).on('click.producaoView', '#btn-toggle-privacidade', function()
+        {
+            ProducaoView.ocultarValores = !ProducaoView.ocultarValores;
+            jQuery('#producao-root').toggleClass('producao-hide-values', ProducaoView.ocultarValores);
+            let $btn = jQuery(this);
+            $btn.toggleClass('btn-navy', ProducaoView.ocultarValores);
+            $btn.toggleClass('btn-outline-secondary', !ProducaoView.ocultarValores);
+            $btn.find('i.bi')
+                .toggleClass('bi-eye', ProducaoView.ocultarValores)
+                .toggleClass('bi-eye-slash', !ProducaoView.ocultarValores);
+            jQuery('#label-toggle-privacidade').text(ProducaoView.ocultarValores ? 'Mostrar valores' : 'Ocultar valores');
+        });
+
+        // Exportação CSV das tarefas filtradas
+        jQuery(document).on('click.producaoView', '#btn-exportar-csv-producao', function()
+        {
+            self.exportarTarefasCsv();
+        });
+
+        // Impressão / PDF
+        jQuery(document).on('click.producaoView', '#btn-imprimir-producao', function()
+        {
+            self.renderPrintChrome();
+            window.print();
         });
 
         // Recolher / expandir painel lateral direito
@@ -197,14 +396,16 @@ class ProducaoView extends View
         // Filtro rápido na árvore
         jQuery(document).on('input.producaoView', '#producao-tree-search', function()
         {
-            self.termoBusca = String(jQuery(this).val() || '').trim().toLowerCase();
+            self.termoBuscaArvore = String(jQuery(this).val() || '').trim().toLowerCase();
             self.renderArvore();
         });
 
         // Expandir / Recolher todos os nós
         jQuery(document).on('click.producaoView', '#btn-arvore-expandir-tudo', function()
         {
-            self.nos.forEach(function(n)
+            self.sectionCollapsed.habitacao = false;
+            self.sectionCollapsed.infra = false;
+            self.todosNos.forEach(function(n)
             {
                 self.expandedNodes[String(n.id)] = true;
             });
@@ -213,11 +414,22 @@ class ProducaoView extends View
 
         jQuery(document).on('click.producaoView', '#btn-arvore-recolher-tudo', function()
         {
-            self.nos.forEach(function(n)
+            self.todosNos.forEach(function(n)
             {
                 self.expandedNodes[String(n.id)] = false;
             });
             self.renderArvore();
+        });
+
+        // Recolher / expandir seção de categoria na árvore (modo consolidado)
+        jQuery(document).on('click.producaoView', '.producao-section-toggle', function()
+        {
+            let cat = String(jQuery(this).attr('data-cat') || '');
+            if (cat === 'habitacao' || cat === 'infra')
+            {
+                self.sectionCollapsed[cat] = !self.sectionCollapsed[cat];
+                self.renderArvore();
+            }
         });
 
         // Expandir / Recolher um nó pai específico na árvore
@@ -232,7 +444,26 @@ class ProducaoView extends View
             }
         });
 
-        // Selecionar nó na árvore (ou clicar em breadcrumb / linha da tabela de subitens)
+        // Clique em uma barra do ranking "Avanço por frente" -> seleciona frente na árvore e filtra tarefas
+        jQuery(document).on('click.producaoView', '.producao-frente-row', function()
+        {
+            let id = Number(jQuery(this).attr('data-id') || 0);
+            if (id <= 0)
+            {
+                return;
+            }
+            let mesmaFrente = String(self.filtroFrenteId) === String(id);
+            self.selectedNodeId = id;
+            self.filtroFrenteId = mesmaFrente ? '' : String(id);
+            self.limiteTarefas = 15;
+            self.garantirAncestraisExpandidos(id);
+            self.renderAvancoFrentes();
+            self.renderArvore();
+            self.renderDetalhes();
+            self.renderTabelaTarefas();
+        });
+
+        // Selecionar nó na árvore, breadcrumb, subitens ou tabela geral
         jQuery(document).on('click.producaoView', '.producao-select-node', function(e)
         {
             if (jQuery(e.target).closest('button').length && !jQuery(this).is('button'))
@@ -240,23 +471,37 @@ class ProducaoView extends View
                 return;
             }
             let id = Number(jQuery(this).attr('data-id') || 0);
+            let scrollDetalhe = jQuery(this).attr('data-scroll-detail') === '1';
             if (id > 0)
             {
                 self.selectedNodeId = id;
                 self.garantirAncestraisExpandidos(id);
+                self.renderAvancoFrentes();
                 self.renderArvore();
                 self.renderDetalhes();
+                if (scrollDetalhe)
+                {
+                    let el = document.getElementById('producao-detail-container');
+                    if (el && typeof el.scrollIntoView === 'function')
+                    {
+                        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                }
             }
         });
 
-        // Botão adicionar item raiz na categoria ativa
+        // Adicionar item raiz em uma categoria
         jQuery(document).on('click.producaoView', '.btn-add-raiz-arvore', function(e)
         {
             e.stopPropagation();
-            self.abrirModalNo({ categoria: self.categoria, parentId: null });
+            let catAttr = String(jQuery(this).attr('data-categoria') || '');
+            let catAlvo = (catAttr === 'habitacao' || catAttr === 'infra')
+                ? catAttr
+                : (self.categoria === 'todas' ? 'habitacao' : self.categoria);
+            self.abrirModalNo({ categoria: catAlvo, parentId: null, permitirTrocarCategoria: self.categoria === 'todas' && !catAttr });
         });
 
-        // Botão adicionar subitem filho de um nó
+        // Adicionar subitem filho de um nó
         jQuery(document).on('click.producaoView', '.btn-add-subitem', function(e)
         {
             e.stopPropagation();
@@ -266,10 +511,10 @@ class ProducaoView extends View
             {
                 return;
             }
-            self.abrirModalNo({ categoria: self.categoria, parentId: parentNode.id });
+            self.abrirModalNo({ categoria: parentNode.categoria, parentId: parentNode.id, permitirTrocarCategoria: false });
         });
 
-        // Botão editar nó
+        // Editar nó
         jQuery(document).on('click.producaoView', '.btn-editar-no', function(e)
         {
             e.stopPropagation();
@@ -277,11 +522,11 @@ class ProducaoView extends View
             let node = self.findNode(id);
             if (node)
             {
-                self.abrirModalNo({ node: node });
+                self.abrirModalNo({ node: node, permitirTrocarCategoria: false });
             }
         });
 
-        // Botão excluir nó
+        // Excluir nó
         jQuery(document).on('click.producaoView', '.btn-excluir-no', function(e)
         {
             e.stopPropagation();
@@ -296,7 +541,7 @@ class ProducaoView extends View
                 ? 'Deseja excluir "' + node.nome + '" e todos os seus subitens vinculados?'
                 : 'Deseja excluir o item "' + node.nome + '"?';
 
-            AppApi.confirm('Excluir Item de ' + self.getCategoriaMeta().titulo, aviso, async function()
+            AppApi.confirm('Excluir Item de Produção', aviso, async function()
             {
                 try
                 {
@@ -305,6 +550,10 @@ class ProducaoView extends View
                     if (self.selectedNodeId === Number(node.id))
                     {
                         self.selectedNodeId = node.parent_id ? Number(node.parent_id) : null;
+                    }
+                    if (String(self.filtroFrenteId) === String(node.id))
+                    {
+                        self.filtroFrenteId = '';
                     }
                     await self.carregarProducao();
                 }
@@ -326,7 +575,12 @@ class ProducaoView extends View
                 return;
             }
 
+            let orcado = Number(node.valor_orcado || 0);
+            let novoMedido = orcado > 0
+                ? Math.round(orcado * (valor / 100) * 100) / 100
+                : Number(node.valor_medido_acumulado || 0);
             let novoStatus = valor >= 100 ? 'concluido' : (valor > 0 ? 'em_andamento' : 'nao_iniciado');
+
             try
             {
                 await AppApi.put('producao/' + node.id, {
@@ -334,8 +588,14 @@ class ProducaoView extends View
                     categoria: node.categoria,
                     parent_id: node.parent_id,
                     codigo: node.codigo || '',
+                    codigo_composicao: node.codigo_composicao || '',
+                    unidade: node.unidade || '',
                     status: novoStatus,
                     progresso: valor,
+                    valor_orcado: orcado,
+                    valor_medido_acumulado: novoMedido,
+                    valor_medido_mes: Number(node.valor_medido_mes || 0),
+                    competencia: node.competencia || self.getCompetenciaAtual(),
                     ordem: Number(node.ordem || 0),
                     observacoes: node.observacoes || ''
                 });
@@ -348,18 +608,102 @@ class ProducaoView extends View
             }
         });
 
-        // Sincronização amigável de status e progresso dentro do modal
+        // Filtros da tabela geral "Detalhamento das tarefas"
+        jQuery(document).on('input.producaoView', '#producao-tasks-search', function()
+        {
+            self.filtroBuscaTarefas = String(jQuery(this).val() || '').trim().toLowerCase();
+            self.limiteTarefas = 15;
+            self.renderTabelaTarefas(true);
+        });
+
+        jQuery(document).on('change.producaoView', '#producao-tasks-frente', function()
+        {
+            self.filtroFrenteId = String(jQuery(this).val() || '');
+            self.limiteTarefas = 15;
+            self.renderAvancoFrentes();
+            self.renderTabelaTarefas(true);
+        });
+
+        jQuery(document).on('change.producaoView', '#producao-tasks-status', function()
+        {
+            self.filtroStatusTarefas = String(jQuery(this).val() || '');
+            self.limiteTarefas = 15;
+            self.renderTabelaTarefas(true);
+        });
+
+        jQuery(document).on('change.producaoView', '#producao-tasks-sort', function()
+        {
+            self.ordenacaoTarefas = String(jQuery(this).val() || 'arvore');
+            self.renderTabelaTarefas(true);
+        });
+
+        jQuery(document).on('click.producaoView', '#btn-tasks-carregar-mais', function()
+        {
+            self.limiteTarefas += 15;
+            self.renderTabelaTarefas(true);
+        });
+
+        jQuery(document).on('click.producaoView', '#btn-tasks-mostrar-todos', function()
+        {
+            self.limiteTarefas = 999999;
+            self.renderTabelaTarefas(true);
+        });
+
+        jQuery(document).on('click.producaoView', '#btn-tasks-limpar-filtros', function()
+        {
+            self.filtroBuscaTarefas = '';
+            self.filtroFrenteId = '';
+            self.filtroStatusTarefas = '';
+            self.ordenacaoTarefas = 'arvore';
+            self.limiteTarefas = 15;
+            self.renderAvancoFrentes();
+            self.renderTabelaTarefas();
+        });
+
+        // Sincronização amigável de valores financeiros, avanço e status dentro do modal
+        jQuery(document).on('input.producaoView', '#no-valor-orcado, #no-valor-medido', function()
+        {
+            let orc = AppApi.parseMoney(jQuery('#no-valor-orcado').val());
+            let med = AppApi.parseMoney(jQuery('#no-valor-medido').val());
+            if (orc > 0)
+            {
+                let pct = Math.round(((med / orc) * 100) * 10) / 10;
+                jQuery('#no-progresso').val(String(pct));
+                if (pct >= 100)
+                {
+                    jQuery('#no-status').val('concluido');
+                }
+                else if (pct > 0 && jQuery('#no-status').val() === 'nao_iniciado')
+                {
+                    jQuery('#no-status').val('em_andamento');
+                }
+                else if (pct === 0 && jQuery('#no-status').val() !== 'atrasado')
+                {
+                    jQuery('#no-status').val('nao_iniciado');
+                }
+            }
+        });
+
         jQuery(document).on('change.producaoView', '#no-status', function()
         {
             let st = jQuery(this).val();
+            let orc = AppApi.parseMoney(jQuery('#no-valor-orcado').val());
             let atual = Number(jQuery('#no-progresso').val() || 0);
             if (st === 'concluido' && atual < 100)
             {
                 jQuery('#no-progresso').val(100);
+                if (orc > 0)
+                {
+                    jQuery('#no-valor-medido').val(orc.toFixed(2));
+                }
             }
             else if (st === 'nao_iniciado')
             {
                 jQuery('#no-progresso').val(0);
+                if (orc > 0)
+                {
+                    jQuery('#no-valor-medido').val('0');
+                }
             }
         });
 
@@ -383,7 +727,7 @@ class ProducaoView extends View
     }
 
     /**
-     * Carrega a lista de obras e, em seguida, os itens da árvore da categoria ativa.
+     * Carrega a lista de obras e, em seguida, todos os itens de Produção da obra selecionada.
      */
     async carregarInicial()
     {
@@ -397,6 +741,9 @@ class ProducaoView extends View
             {
                 jQuery('#producao-obra-select').html(UI.element('option', { value: '' }, 'Nenhuma obra cadastrada'));
                 jQuery('#producao-kpis').empty();
+                jQuery('#producao-frentes-container').empty();
+                jQuery('#producao-resumo-container').empty();
+                jQuery('#producao-tasks-container').empty();
                 jQuery('#producao-detail-container').html(
                     r.emptyState('bi-building', 'Nenhuma obra cadastrada', 'Cadastre uma obra em Bases e Obras para montar a árvore.')
                 );
@@ -412,7 +759,7 @@ class ProducaoView extends View
 
             jQuery('#producao-obra-select').html(optionsHtml);
 
-            // Mantém a mesma obra ao alternar entre Habitação e Infra
+            // Mantém a mesma obra ao alternar entre Consolidado, Habitação e Infra
             let obraSalva = ProducaoView.ultimaObraId && this.obras.some(function(o) { return Number(o.id) === Number(ProducaoView.ultimaObraId); });
             this.obraIdSelecionada = obraSalva ? Number(ProducaoView.ultimaObraId) : Number(this.obras[0].id);
             ProducaoView.ultimaObraId = this.obraIdSelecionada;
@@ -429,7 +776,8 @@ class ProducaoView extends View
     }
 
     /**
-     * Carrega todos os nós da categoria ativa (Habitação ou Infra) para a obra selecionada.
+     * Carrega todos os nós (Habitação e Infra) da obra selecionada para suportar
+     * consolidação instantânea sem dupla contagem.
      */
     async carregarProducao()
     {
@@ -441,60 +789,69 @@ class ProducaoView extends View
 
         try
         {
-            let lista = await AppApi.get('producao', {
-                obra_id: this.obraIdSelecionada,
-                categoria: this.categoria
-            });
-            this.nos = Array.isArray(lista) ? lista : [];
+            let lista = await AppApi.get('producao', { obra_id: this.obraIdSelecionada });
+            this.todosNos = Array.isArray(lista) ? lista : [];
 
-            // Expande o primeiro nível por padrão ao carregar a árvore
             let self = this;
-            this.nos.forEach(function(n)
+            this.todosNos.forEach(function(n)
             {
                 let key = String(n.id);
                 if (self.expandedNodes[key] === undefined)
                 {
-                    self.expandedNodes[key] = (n.parent_id === null || n.parent_id === '');
+                    self.expandedNodes[key] = (n.parent_id === null || n.parent_id === '' || Number(n.parent_id) === 0);
                 }
             });
 
-            // Seleciona automaticamente o primeiro item raiz caso nenhum esteja selecionado
-            if (!this.selectedNodeId || !this.findNode(this.selectedNodeId))
+            // Seleciona automaticamente o primeiro item raiz do escopo ativo
+            let nosEscopo = this.getNosEscopo();
+            let selecionadoNoEscopo = this.selectedNodeId && nosEscopo.some(function(n) { return Number(n.id) === Number(self.selectedNodeId); });
+            if (!selecionadoNoEscopo)
             {
-                let raizes = this.getChildren(null);
-                let primeiro = raizes[0] || this.nos[0] || null;
+                let raizes = this.getRaizesEscopo();
+                let primeiro = raizes[0] || nosEscopo[0] || null;
                 this.selectedNodeId = primeiro ? Number(primeiro.id) : null;
             }
 
+            let comp = this.getCompetenciaAtual();
+            jQuery('#producao-comp-label').text('Base · ' + AppApi.formatCompetencia(comp));
+
+            this.renderPrintChrome();
             this.renderKpis();
+            this.renderAvancoFrentes();
+            this.renderResumoMedicao();
             this.renderArvore();
             this.renderDetalhes();
+            this.renderTabelaTarefas();
             this.aplicarEstadoPainel();
         }
         catch (err)
         {
             jQuery('#producao-detail-container').html(
-                r.emptyState('bi-exclamation-triangle', 'Falha ao carregar ' + this.getCategoriaMeta().titulo, 'Não foi possível consultar os itens desta obra.')
+                r.emptyState('bi-exclamation-triangle', 'Falha ao carregar Produção', 'Não foi possível consultar os itens desta obra.')
             );
         }
     }
 
     /**
-     * Localiza um nó carregado pelo ID.
+     * Localiza um nó carregado pelo ID em toda a obra.
      */
     findNode(id)
     {
         let num = Number(id);
-        return this.nos.find(function(n) { return Number(n.id) === num; }) || null;
+        return this.todosNos.find(function(n) { return Number(n.id) === num; }) || null;
     }
 
     /**
-     * Retorna os filhos diretos de um nó (ou nós raiz quando parentId === null).
+     * Retorna os filhos diretos de um nó (ou raízes de uma categoria específica).
      */
-    getChildren(parentId)
+    getChildren(parentId, categoriaFiltro = null)
     {
-        return this.nos.filter(function(n)
+        return this.todosNos.filter(function(n)
         {
+            if (categoriaFiltro && n.categoria !== categoriaFiltro)
+            {
+                return false;
+            }
             if (parentId === null)
             {
                 return n.parent_id === null || n.parent_id === '' || Number(n.parent_id) === 0;
@@ -502,49 +859,156 @@ class ProducaoView extends View
             return Number(n.parent_id) === Number(parentId);
         }).sort(function(a, b)
         {
+            if (a.categoria !== b.categoria)
+            {
+                return a.categoria.localeCompare(b.categoria);
+            }
             let diffOrdem = Number(a.ordem || 0) - Number(b.ordem || 0);
             return diffOrdem !== 0 ? diffOrdem : Number(a.id) - Number(b.id);
         });
     }
 
     /**
-     * Calcula o percentual efetivo de um nó (média recursiva dos filhos ou progresso direto na folha).
+     * Retorna os nós raiz (frentes de nível superior) do escopo ativo ou de uma categoria.
      */
-    calcularProgressoNo(nodeId)
+    getRaizesEscopo(catKey = null)
+    {
+        let escopo = catKey || this.categoria;
+        return this.getChildren(null, escopo === 'todas' ? null : escopo);
+    }
+
+    /**
+     * Retorna o nó raiz (frente principal) ao qual pertence um determinado nó.
+     */
+    getFrenteRaiz(node)
+    {
+        let atual = node;
+        let seguranca = 0;
+        while (atual && atual.parent_id && seguranca < 25)
+        {
+            let pai = this.findNode(atual.parent_id);
+            if (!pai)
+            {
+                break;
+            }
+            atual = pai;
+            seguranca++;
+        }
+        return atual;
+    }
+
+    /**
+     * Calcula os totais físico-financeiros de um nó sem dupla contagem:
+     * - Folha: usa seus próprios valores orçado, medido acumulado e produção no mês.
+     * - Grupo/Pai: soma recursivamente os filhos e pondera o % por Medido ÷ Orçado
+     *   (com fallback para média simples quando não houver orçamento preenchido).
+     */
+    calcularMetricasNo(nodeId)
     {
         let children = this.getChildren(nodeId);
         if (!children.length)
         {
             let node = this.findNode(nodeId);
-            return node ? Math.max(0, Math.min(100, Number(node.progresso || 0))) : 0;
+            if (!node)
+            {
+                return { orcado: 0, medido: 0, mes: 0, percentual: 0, ponderado: false, folhas: 0, concluidas: 0, atrasadas: 0, emAndamento: 0 };
+            }
+            let orcado = Math.max(0, Number(node.valor_orcado || 0));
+            let medido = Math.max(0, Number(node.valor_medido_acumulado || 0));
+            let mes = Math.max(0, Number(node.valor_medido_mes || 0));
+            let ponderado = orcado > 0;
+            let percentual = ponderado
+                ? (medido / orcado) * 100
+                : Math.max(0, Math.min(100, Number(node.progresso || 0)));
+            let concluida = (node.status === 'concluido' || percentual >= 100) ? 1 : 0;
+            let atrasada = node.status === 'atrasado' ? 1 : 0;
+            let emAndamento = (!concluida && !atrasada && (node.status === 'em_andamento' || percentual > 0)) ? 1 : 0;
+
+            return {
+                orcado: orcado,
+                medido: medido,
+                mes: mes,
+                percentual: percentual,
+                ponderado: ponderado,
+                folhas: 1,
+                concluidas: concluida,
+                atrasadas: atrasada,
+                emAndamento: emAndamento
+            };
         }
 
-        let soma = 0;
+        let acc = { orcado: 0, medido: 0, mes: 0, somaPct: 0, folhas: 0, concluidas: 0, atrasadas: 0, emAndamento: 0 };
         let self = this;
         children.forEach(function(child)
         {
-            soma += self.calcularProgressoNo(child.id);
+            let m = self.calcularMetricasNo(child.id);
+            acc.orcado += m.orcado;
+            acc.medido += m.medido;
+            acc.mes += m.mes;
+            acc.somaPct += m.percentual;
+            acc.folhas += m.folhas;
+            acc.concluidas += m.concluidas;
+            acc.atrasadas += m.atrasadas;
+            acc.emAndamento += m.emAndamento;
         });
-        return soma / children.length;
+
+        let ponderado = acc.orcado > 0;
+        let percentual = ponderado ? (acc.medido / acc.orcado) * 100 : (acc.somaPct / children.length);
+
+        return {
+            orcado: acc.orcado,
+            medido: acc.medido,
+            mes: acc.mes,
+            percentual: percentual,
+            ponderado: ponderado,
+            folhas: acc.folhas,
+            concluidas: acc.concluidas,
+            atrasadas: acc.atrasadas,
+            emAndamento: acc.emAndamento
+        };
     }
 
     /**
-     * Calcula o avanço médio geral da árvore ativa (Habitação ou Infra).
+     * Calcula os totais físico-financeiros consolidados de um escopo ('todas', 'habitacao' ou 'infra').
      */
-    calcularProgressoGeral()
+    calcularMetricasEscopo(catKey = null)
     {
-        let raizes = this.getChildren(null);
+        let raizes = this.getRaizesEscopo(catKey);
         if (!raizes.length)
         {
-            return 0;
+            return { orcado: 0, medido: 0, mes: 0, percentual: 0, ponderado: false, frentes: 0, folhas: 0, concluidas: 0, atrasadas: 0, emAndamento: 0 };
         }
-        let soma = 0;
+
+        let acc = { orcado: 0, medido: 0, mes: 0, somaPct: 0, folhas: 0, concluidas: 0, atrasadas: 0, emAndamento: 0 };
         let self = this;
         raizes.forEach(function(raiz)
         {
-            soma += self.calcularProgressoNo(raiz.id);
+            let m = self.calcularMetricasNo(raiz.id);
+            acc.orcado += m.orcado;
+            acc.medido += m.medido;
+            acc.mes += m.mes;
+            acc.somaPct += m.percentual;
+            acc.folhas += m.folhas;
+            acc.concluidas += m.concluidas;
+            acc.atrasadas += m.atrasadas;
+            acc.emAndamento += m.emAndamento;
         });
-        return soma / raizes.length;
+
+        let ponderado = acc.orcado > 0;
+        let percentual = ponderado ? (acc.medido / acc.orcado) * 100 : (acc.somaPct / raizes.length);
+
+        return {
+            orcado: acc.orcado,
+            medido: acc.medido,
+            mes: acc.mes,
+            percentual: percentual,
+            ponderado: ponderado,
+            frentes: raizes.length,
+            folhas: acc.folhas,
+            concluidas: acc.concluidas,
+            atrasadas: acc.atrasadas,
+            emAndamento: acc.emAndamento
+        };
     }
 
     /**
@@ -553,6 +1017,10 @@ class ProducaoView extends View
     garantirAncestraisExpandidos(nodeId)
     {
         let current = this.findNode(nodeId);
+        if (current && current.categoria)
+        {
+            this.sectionCollapsed[current.categoria] = false;
+        }
         while (current && current.parent_id)
         {
             this.expandedNodes[String(current.parent_id)] = true;
@@ -563,8 +1031,12 @@ class ProducaoView extends View
     /**
      * Retorna rótulo e tom visual de cada status de Produção.
      */
-    getStatusMeta(status)
+    getStatusMeta(status, percentual = null)
     {
+        if (percentual !== null && percentual > 100.05)
+        {
+            return { label: 'Acima do orçado', tone: 'warning', dot: 'over' };
+        }
         let map = {
             concluido:    { label: 'Concluído',    tone: 'success',   dot: 'concluido' },
             em_andamento: { label: 'Em andamento', tone: 'info',      dot: 'em_andamento' },
@@ -575,65 +1047,329 @@ class ProducaoView extends View
     }
 
     /**
-     * Renderiza os 4 indicadores KPI focados na janela ativa (Habitação ou Infra).
+     * Determina a classe semântica do ponto indicador de percentual na tabela de tarefas.
+     */
+    getPctDotClass(node, percentual)
+    {
+        if (percentual > 100.05)
+        {
+            return 'producao-pct-dot-over';
+        }
+        if (node.status === 'atrasado')
+        {
+            return 'producao-pct-dot-atrasado';
+        }
+        if (percentual >= 99.95 || node.status === 'concluido')
+        {
+            return 'producao-pct-dot-concluido';
+        }
+        if (percentual > 0 || node.status === 'em_andamento')
+        {
+            return 'producao-pct-dot-em_andamento';
+        }
+        return 'producao-pct-dot-nao_iniciado';
+    }
+
+    /**
+     * Renderiza cabeçalho e rodapé corporativos de impressão/PDF.
+     */
+    renderPrintChrome()
+    {
+        let obra = this.getObraAtual();
+        let meta = this.getCategoriaMeta();
+        let comp = this.getCompetenciaAtual();
+        let metricas = this.calcularMetricasEscopo();
+
+        let headerHtml = AppApi.buildPrintHeader({
+            eyebrow: 'LEANAPP CONTROLE · RELATÓRIO DE PRODUÇÃO ACUMULADA',
+            title: meta.tituloPagina + (obra ? ' — ' + obra.nome : ''),
+            subtitle: 'Competência: ' + AppApi.formatCompetencia(comp, true),
+            base: obra,
+            metaItems: [
+                { label: 'Escopo', value: meta.titulo },
+                { label: 'Frentes', value: String(metricas.frentes) },
+                { label: 'Atividades Finais', value: metricas.concluidas + ' / ' + metricas.folhas + ' concluídas' },
+                { label: 'Avanço Consolidado', value: AppApi.formatNota(metricas.percentual) }
+            ]
+        });
+
+        let footerHtml = AppApi.buildPrintFooter((obra ? obra.nome + ' · ' : '') + AppApi.formatCompetencia(comp));
+        jQuery('#producao-print-header').html(headerHtml);
+        jQuery('#producao-print-footer').html(footerHtml);
+    }
+
+    /**
+     * Renderiza os 4 KPIs físico-financeiros (com tipografia fluida para nunca cortar dígitos).
      */
     renderKpis()
     {
         let r = UI.getRenderer();
         let meta = this.getCategoriaMeta();
-        let progGeral = this.calcularProgressoGeral();
-        let raizes = this.getChildren(null);
+        let m = this.calcularMetricasEscopo();
+        let compCurta = AppApi.formatCompetencia(this.getCompetenciaAtual());
+        let pctTone = m.percentual > 100.05 ? 'warning' : 'primary';
 
-        let self = this;
-        let folhas = this.nos.filter(function(n) { return self.getChildren(n.id).length === 0; });
-        let concluidas = folhas.filter(function(n) { return n.status === 'concluido' || Number(n.progresso || 0) >= 100; }).length;
-        let emAndamento = folhas.filter(function(n) { return n.status === 'em_andamento'; }).length;
-        let atrasadas = folhas.filter(function(n) { return n.status === 'atrasado'; }).length;
+        let medidoVal = UI.span('producao-kpi-value-fluid producao-sensitive d-block', AppApi.formatMoeda(m.medido), { title: AppApi.formatMoeda(m.medido) });
+        let orcadoVal = UI.span('producao-kpi-value-fluid producao-sensitive d-block', AppApi.formatMoeda(m.orcado), { title: AppApi.formatMoeda(m.orcado) });
+        let pctVal = UI.span('producao-kpi-value-fluid d-block', AppApi.formatNota(m.percentual));
+        let mesTexto = m.mes > 0 ? AppApi.formatMoeda(m.mes) : '—';
+        let mesVal = UI.span('producao-kpi-value-fluid producao-sensitive d-block', mesTexto, { title: mesTexto });
 
         let html =
-            UI.col('col-6 col-xl-3', r.kpiCard({
-                label: 'Avanço ' + meta.titulo,
-                value: AppApi.formatNota(progGeral),
-                icon: meta.icone,
-                tone: 'primary',
-                subtitle: raizes.length + ' grupo(s) principal(is)'
+            UI.div('col-6 col-xl-3', r.kpiCard({
+                label: 'Valor Medido Acumulado',
+                value: medidoVal,
+                icon: 'bi-cash-stack',
+                tone: 'info',
+                subtitle: 'Produção medida até a data (' + meta.titulo + ')'
             })) +
-            UI.col('col-6 col-xl-3', r.kpiCard({
-                label: 'Itens na Árvore',
-                value: String(this.nos.length),
-                icon: 'bi-diagram-3',
-                tone: meta.tone,
-                subtitle: folhas.length + ' atividade(s) final(is)'
-            })) +
-            UI.col('col-6 col-xl-3', r.kpiCard({
-                label: 'Etapas Concluídas',
-                value: concluidas + ' / ' + folhas.length,
-                icon: 'bi-check2-circle',
+            UI.div('col-6 col-xl-3', r.kpiCard({
+                label: 'Orçamento das Frentes',
+                value: orcadoVal,
+                icon: 'bi-briefcase',
                 tone: 'navy',
-                subtitle: 'Atividades 100% finalizadas'
+                subtitle: m.frentes + ' frente(s) · ' + m.folhas + ' atividade(s) finais'
             })) +
-            UI.col('col-6 col-xl-3', r.kpiCard({
-                label: atrasadas > 0 ? 'Em Atraso' : 'Em Andamento',
-                value: String(atrasadas > 0 ? atrasadas : emAndamento),
-                icon: atrasadas > 0 ? 'bi-exclamation-triangle-fill' : 'bi-hourglass-split',
-                tone: atrasadas > 0 ? 'danger' : 'warning',
-                subtitle: atrasadas > 0 ? emAndamento + ' em andamento' : 'Frentes em execução'
+            UI.div('col-6 col-xl-3', r.kpiCard({
+                label: m.ponderado ? 'Parcela do Orçamento Medida' : 'Avanço Físico Médio',
+                value: pctVal,
+                icon: 'bi-check2-circle',
+                tone: pctTone,
+                subtitle: m.ponderado
+                    ? ('Medição acumulada ÷ orçamento · ' + m.concluidas + '/' + m.folhas + ' concl.')
+                    : (m.concluidas + ' / ' + m.folhas + ' atividades finalizadas')
+            })) +
+            UI.div('col-6 col-xl-3', r.kpiCard({
+                label: 'Produção no Mês',
+                value: mesVal,
+                icon: 'bi-calendar-check',
+                tone: 'warning',
+                subtitle: m.mes > 0
+                    ? ('Competência ' + compCurta + (m.atrasadas > 0 ? ' · ' + m.atrasadas + ' atrasada(s)' : ''))
+                    : ('Sem valor mensal informado · ' + compCurta)
             }));
 
         jQuery('#producao-kpis').html(html);
     }
 
     /**
-     * Verifica se um nó ou qualquer descendente corresponde ao termo de busca.
+     * Renderiza o card "Avanço por Frente" (ranking clicável com barra de progresso e valores).
+     */
+    renderAvancoFrentes()
+    {
+        let r = UI.getRenderer();
+        let meta = this.getCategoriaMeta();
+        let raizes = this.getRaizesEscopo();
+        let self = this;
+
+        let headerActions = UI.button(
+            '',
+            UI.icon('bi-plus-lg', 'me-1') + 'Nova Frente',
+            'btn-outline-primary btn-sm btn-add-raiz-arvore no-print',
+            { title: 'Adicionar nova frente de produção' }
+        );
+
+        if (!raizes.length)
+        {
+            let emptyCard = r.card(
+                UI.icon('bi-bar-chart-steps', 'me-1') + 'Avanço por Frente',
+                r.emptyState('bi-layers', 'Nenhuma frente cadastrada neste escopo', '', headerActions),
+                '',
+                'h-100',
+                headerActions
+            );
+            jQuery('#producao-frentes-container').html(emptyCard);
+            return;
+        }
+
+        // Enriquece e ordena decrescentemente por valor medido (desempate por orçamento e %)
+        let itens = raizes.map(function(raiz)
+        {
+            return {
+                node: raiz,
+                metricas: self.calcularMetricasNo(raiz.id)
+            };
+        }).sort(function(a, b)
+        {
+            if (b.metricas.medido !== a.metricas.medido)
+            {
+                return b.metricas.medido - a.metricas.medido;
+            }
+            if (b.metricas.orcado !== a.metricas.orcado)
+            {
+                return b.metricas.orcado - a.metricas.orcado;
+            }
+            return b.metricas.percentual - a.metricas.percentual;
+        });
+
+        let rowsHtml = itens.map(function(item)
+        {
+            let n = item.node;
+            let m = item.metricas;
+            let isOver = m.percentual > 100.05;
+            let isAtivo = String(self.filtroFrenteId) === String(n.id);
+            let widthBar = Math.max(0, Math.min(100, m.percentual));
+            let fillClass = 'producao-bar-fill';
+            if (isOver)
+            {
+                fillClass += ' is-over';
+            }
+            else if (m.atrasadas > 0 && m.percentual < 100)
+            {
+                fillClass += ' is-danger';
+            }
+            else if (m.percentual <= 0)
+            {
+                fillClass += ' is-muted';
+            }
+            else if (n.categoria === 'infra' && m.percentual < 100)
+            {
+                fillClass += ' is-info';
+            }
+
+            let catMeta = self.getCategoriaMeta(n.categoria);
+            let catBadge = self.categoria === 'todas'
+                ? r.statusBadge(catMeta.titulo, catMeta.tone, 'producao-count-pill')
+                : '';
+            let codeEl = n.codigo ? UI.span('producao-tree-code', AppApi.esc(n.codigo)) : '';
+            let pctLabel = (m.ponderado || m.percentual > 0)
+                ? (AppApi.formatNota(m.percentual) + (m.ponderado ? ' do orçado' : ''))
+                : '— do orçado';
+
+            let topLine = UI.div(
+                'producao-frente-top',
+                UI.div(
+                    'producao-frente-title-wrap',
+                    codeEl +
+                    catBadge +
+                    UI.span('producao-frente-name', AppApi.esc(n.nome), { title: n.nome })
+                ) +
+                UI.div(
+                    'producao-frente-metrics',
+                    UI.span('producao-frente-valor producao-sensitive', AppApi.formatMoeda(m.medido)) +
+                    UI.span('producao-frente-pct' + (isOver ? ' is-over' : ''), pctLabel)
+                )
+            );
+
+            let barLine = UI.div(
+                'producao-bar-track',
+                UI.div(fillClass, '', { style: 'width: ' + widthBar.toFixed(1) + '%' })
+            );
+
+            return UI.div(
+                'producao-frente-row' + (isAtivo ? ' is-active' : ''),
+                topLine + barLine,
+                { 'data-id': String(n.id), title: 'Clique para focar e filtrar tarefas desta frente' }
+            );
+        }).join('');
+
+        let subtitleTag = UI.small(
+            '% do orçamento medido · ' + meta.titulo + ' (clique na frente para filtrar)',
+            'text-muted d-block mb-2'
+        );
+
+        let cardHtml = r.card(
+            UI.icon('bi-bar-chart-steps', 'me-1') + 'Avanço por Frente (' + itens.length + ')',
+            subtitleTag + UI.div('producao-frente-list', rowsHtml),
+            '',
+            'h-100',
+            headerActions
+        );
+
+        jQuery('#producao-frentes-container').html(cardHtml);
+    }
+
+    /**
+     * Renderiza o card "Resumo da Medição" (progresso global + comparativo Habitação vs Infra).
+     */
+    renderResumoMedicao()
+    {
+        let r = UI.getRenderer();
+        let mEscopo = this.calcularMetricasEscopo();
+        let mHab = this.calcularMetricasEscopo('habitacao');
+        let mInf = this.calcularMetricasEscopo('infra');
+        let toneGeral = mEscopo.percentual > 100.05 ? 'warning' : 'success';
+
+        let leadHtml = UI.div(
+            'mb-2',
+            UI.div(
+                'd-flex align-items-center justify-content-between mb-1',
+                UI.small('Produção acumulada sobre o orçamento', 'text-muted fw-medium') +
+                UI.strong(AppApi.formatNota(mEscopo.percentual), 'text-primary producao-tabular')
+            ) +
+            r.leanProgress(Math.min(100, mEscopo.percentual), toneGeral, '9px')
+        );
+
+        let buildSplitRow = function(scopeKey, titulo, icon, tone, m)
+        {
+            let active = this.categoria === scopeKey;
+            return UI.div(
+                'producao-split-item' + (active ? ' is-active' : ''),
+                UI.div(
+                    'd-flex align-items-center justify-content-between gap-2 mb-1',
+                    UI.div(
+                        'd-flex align-items-center gap-2',
+                        UI.icon(icon, 'producao-section-icon-' + tone) +
+                        UI.strong(titulo, 'small text-dark') +
+                        UI.small('· ' + m.folhas + ' tarefas', 'text-muted')
+                    ) +
+                    r.statusBadge(AppApi.formatNota(m.percentual), m.percentual > 100.05 ? 'warning' : tone, 'producao-count-pill')
+                ) +
+                UI.div(
+                    'd-flex align-items-center justify-content-between small text-muted producao-tabular',
+                    UI.span('producao-sensitive fw-semibold text-dark', AppApi.formatMoeda(m.medido)) +
+                    UI.span('producao-sensitive', 'de ' + AppApi.formatMoeda(m.orcado))
+                ),
+                { 'data-scope': scopeKey, title: 'Abrir visão de ' + titulo }
+            );
+        }.bind(this);
+
+        let splitRows = UI.div(
+            'producao-resumo-split',
+            buildSplitRow('habitacao', 'Habitação', 'bi-house-door-fill', 'navy', mHab) +
+            buildSplitRow('infra', 'Infra', 'bi-signpost-split-fill', 'info', mInf)
+        );
+
+        let naoIniciadas = Math.max(0, mEscopo.folhas - mEscopo.concluidas - mEscopo.emAndamento - mEscopo.atrasadas);
+        let statusSummary = UI.div(
+            'd-flex align-items-center flex-wrap gap-1 mt-3 pt-2 border-top',
+            r.statusBadge(mEscopo.concluidas + ' concl.', 'success', 'producao-count-pill') +
+            r.statusBadge(mEscopo.emAndamento + ' andam.', 'info', 'producao-count-pill') +
+            (mEscopo.atrasadas > 0 ? r.statusBadge(mEscopo.atrasadas + ' atras.', 'danger', 'producao-count-pill') : '') +
+            r.statusBadge(naoIniciadas + ' não inic.', 'secondary', 'producao-count-pill')
+        );
+
+        let nota = UI.small(
+            'Consolidado pelas atividades finais para evitar somar subtotal e tarefa mais de uma vez.',
+            'text-muted d-block mt-2'
+        );
+
+        let cardHtml = r.card(
+            UI.icon('bi-pie-chart-fill', 'me-1') + 'Resumo da Medição',
+            leadHtml + splitRows + statusSummary + nota,
+            '',
+            'h-100'
+        );
+
+        jQuery('#producao-resumo-container').html(cardHtml);
+    }
+
+    /**
+     * Verifica se um nó ou qualquer descendente corresponde ao termo de busca da árvore.
      */
     noCombinaComBusca(node)
     {
-        if (!this.termoBusca)
+        if (!this.termoBuscaArvore)
         {
             return true;
         }
-        let texto = ((node.codigo || '') + ' ' + (node.nome || '') + ' ' + (node.observacoes || '')).toLowerCase();
-        if (texto.indexOf(this.termoBusca) !== -1)
+        let texto = (
+            (node.codigo || '') + ' ' +
+            (node.codigo_composicao || '') + ' ' +
+            (node.nome || '') + ' ' +
+            (node.observacoes || '')
+        ).toLowerCase();
+        if (texto.indexOf(this.termoBuscaArvore) !== -1)
         {
             return true;
         }
@@ -643,63 +1379,89 @@ class ProducaoView extends View
     }
 
     /**
-     * Renderiza a árvore exclusiva da janela ativa (Habitação ou Infra) no painel direito.
+     * Renderiza uma seção de árvore (Habitação ou Infra) dentro do painel lateral direito.
      */
-    renderArvore()
+    renderSecaoArvore(catKey)
     {
         let r = UI.getRenderer();
-        let meta = this.getCategoriaMeta();
-        let raizes = this.getChildren(null);
-        let progressoCat = this.calcularProgressoGeral();
+        let meta = this.getCategoriaMeta(catKey);
+        let raizes = this.getChildren(null, catKey);
+        let totalCat = this.getNosEscopo(catKey).length;
+        let metricasCat = this.calcularMetricasEscopo(catKey);
+        let colapsada = this.categoria === 'todas' && !!this.sectionCollapsed[catKey] && !this.termoBuscaArvore;
+
+        let chevronHtml = this.categoria === 'todas'
+            ? UI.icon(colapsada ? 'bi-chevron-right' : 'bi-chevron-down', 'producao-tree-chevron')
+            : '';
 
         let headerLeft = UI.div(
-            'd-flex align-items-center gap-2 flex-grow-1',
+            'd-flex align-items-center gap-2 flex-grow-1' + (this.categoria === 'todas' ? ' producao-section-toggle' : ''),
+            chevronHtml +
             UI.icon(meta.icone, 'producao-section-icon producao-section-icon-' + meta.tone) +
             UI.strong(meta.titulo, 'producao-section-title') +
-            r.statusBadge(String(this.nos.length), 'secondary', 'producao-count-pill')
+            r.statusBadge(String(totalCat), 'secondary', 'producao-count-pill'),
+            this.categoria === 'todas' ? { 'data-cat': catKey } : {}
         );
 
         let headerRight = UI.div(
             'd-flex align-items-center gap-1',
-            UI.span('producao-section-pct', Math.round(progressoCat) + '%') +
+            UI.span('producao-section-pct producao-tabular', Math.round(metricasCat.percentual) + '%') +
             UI.button(
                 '',
                 UI.icon('bi-plus-lg'),
                 'btn-outline-primary btn-sm producao-mini-btn btn-add-raiz-arvore',
-                { title: 'Adicionar item raiz em ' + meta.titulo }
+                { 'data-categoria': catKey, title: 'Adicionar item raiz em ' + meta.titulo }
             )
         );
 
         let headerHtml = UI.div('producao-tree-section-header', headerLeft + headerRight);
 
-        let self = this;
-        let raizesVisiveis = raizes.filter(function(n) { return self.noCombinaComBusca(n); });
         let bodyContent = '';
-
-        if (!raizesVisiveis.length)
+        if (!colapsada)
         {
-            let msg = this.termoBusca
-                ? 'Nenhum item encontrado para o filtro.'
-                : 'Nenhum item cadastrado em ' + meta.titulo + '.';
-            bodyContent = UI.div(
-                'producao-tree-empty',
-                UI.small(msg, 'text-muted d-block mb-2') +
-                (!this.termoBusca
-                    ? UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Criar primeiro item', 'btn-outline-primary btn-sm btn-add-raiz-arvore')
-                    : '')
-            );
+            let self = this;
+            let raizesVisiveis = raizes.filter(function(n) { return self.noCombinaComBusca(n); });
+            if (!raizesVisiveis.length)
+            {
+                let msg = this.termoBuscaArvore
+                    ? 'Nenhum item encontrado para o filtro.'
+                    : 'Nenhum item cadastrado em ' + meta.titulo + '.';
+                bodyContent = UI.div(
+                    'producao-tree-empty',
+                    UI.small(msg, 'text-muted d-block mb-2') +
+                    (!this.termoBuscaArvore
+                        ? UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Criar primeiro item', 'btn-outline-primary btn-sm btn-add-raiz-arvore', { 'data-categoria': catKey })
+                        : '')
+                );
+            }
+            else
+            {
+                let itemsHtml = raizesVisiveis.map(function(raiz)
+                {
+                    return self.renderNoArvore(raiz, 0);
+                }).join('');
+                bodyContent = UI.ul(itemsHtml, 'producao-tree-list');
+            }
+        }
+
+        return UI.div('producao-tree-section producao-tree-section-' + meta.key, headerHtml + bodyContent);
+    }
+
+    /**
+     * Renderiza o painel lateral direito da árvore (exclusivo ou consolidado).
+     */
+    renderArvore()
+    {
+        let html = '';
+        if (this.categoria === 'todas')
+        {
+            html = this.renderSecaoArvore('habitacao') + this.renderSecaoArvore('infra');
         }
         else
         {
-            let itemsHtml = raizesVisiveis.map(function(raiz)
-            {
-                return self.renderNoArvore(raiz, 0);
-            }).join('');
-            bodyContent = UI.ul(itemsHtml, 'producao-tree-list');
+            html = this.renderSecaoArvore(this.categoria);
         }
-
-        let sectionHtml = UI.div('producao-tree-section producao-tree-section-' + meta.key, headerHtml + bodyContent);
-        jQuery('#producao-tree-container').html(sectionHtml);
+        jQuery('#producao-tree-container').html(html);
     }
 
     /**
@@ -711,10 +1473,11 @@ class ProducaoView extends View
         let todosFilhos = this.getChildren(node.id);
         let filhosVisiveis = todosFilhos.filter(function(f) { return self.noCombinaComBusca(f); });
         let temFilhos = todosFilhos.length > 0;
-        let expandido = this.termoBusca ? true : !!this.expandedNodes[String(node.id)];
+        let expandido = this.termoBuscaArvore ? true : !!this.expandedNodes[String(node.id)];
         let selecionado = Number(this.selectedNodeId) === Number(node.id);
-        let prog = Math.round(this.calcularProgressoNo(node.id));
-        let stMeta = this.getStatusMeta(node.status);
+        let metricas = this.calcularMetricasNo(node.id);
+        let prog = Math.round(metricas.percentual);
+        let stMeta = this.getStatusMeta(node.status, metricas.percentual);
 
         let toggleEl = temFilhos
             ? UI.element('button', {
@@ -725,18 +1488,14 @@ class ProducaoView extends View
             }, UI.icon(expandido ? 'bi-chevron-down' : 'bi-chevron-right'))
             : UI.span('producao-node-leaf-spacer', '');
 
-        let statusDot = UI.span('producao-tree-dot producao-tree-dot-' + stMeta.dot, '', { title: stMeta.label });
+        let statusDot = UI.span('producao-tree-dot producao-tree-dot-' + (stMeta.dot === 'over' ? 'atrasado' : stMeta.dot), '', { title: stMeta.label });
         let codigoEl = node.codigo ? UI.span('producao-tree-code', AppApi.esc(node.codigo)) : '';
         let nomeEl = UI.span('producao-tree-label', AppApi.esc(node.nome), { title: node.nome });
 
-        let leftPart = UI.div(
-            'producao-tree-row-left',
-            toggleEl + statusDot + codigoEl + nomeEl
-        );
-
+        let leftPart = UI.div('producao-tree-row-left', toggleEl + statusDot + codigoEl + nomeEl);
         let rightPart = UI.div(
             'producao-tree-row-right',
-            UI.span('producao-tree-pct', prog + '%') +
+            UI.span('producao-tree-pct producao-tabular', prog + '%') +
             UI.element('button', {
                 type: 'button',
                 class: 'producao-row-add-btn btn-add-subitem',
@@ -779,39 +1538,41 @@ class ProducaoView extends View
     }
 
     /**
-     * Renderiza na área principal à esquerda os detalhes completos do nó selecionado.
+     * Renderiza na área principal à esquerda os detalhes físico-financeiros do nó selecionado.
      */
     renderDetalhes()
     {
         let r = UI.getRenderer();
-        let meta = this.getCategoriaMeta();
         let node = this.selectedNodeId ? this.findNode(this.selectedNodeId) : null;
 
         if (!node)
         {
+            let meta = this.getCategoriaMeta();
             let acaoVazio = UI.div(
                 'd-flex justify-content-center mt-2',
-                UI.button('', UI.icon(meta.icone, 'me-1') + 'Novo Item em ' + meta.titulo, 'btn-primary btn-sm btn-add-raiz-arvore')
+                UI.button('', UI.icon(meta.icone, 'me-1') + 'Novo Item de Produção', 'btn-primary btn-sm btn-add-raiz-arvore')
             );
             jQuery('#producao-detail-container').html(
                 UI.card(
-                    UI.icon(meta.icone, 'me-1') + ' ' + meta.tituloPagina,
-                    r.emptyState('bi-diagram-3', 'Selecione um item na árvore de ' + meta.titulo + ' à direita', '', acaoVazio)
+                    UI.icon(meta.icone, 'me-1') + ' Detalhamento do Item',
+                    r.emptyState('bi-diagram-3', 'Selecione um item na árvore à direita ou em Avanço por Frente', '', acaoVazio)
                 )
             );
             return;
         }
 
-        let stMeta = this.getStatusMeta(node.status);
+        let catMeta = this.getCategoriaMeta(node.categoria);
         let filhos = this.getChildren(node.id);
         let temFilhos = filhos.length > 0;
-        let progresso = this.calcularProgressoNo(node.id);
-        let progressTone = progresso >= 100 ? 'success' : (node.status === 'atrasado' ? 'danger' : 'primary');
+        let metricas = this.calcularMetricasNo(node.id);
+        let progresso = metricas.percentual;
+        let stMeta = this.getStatusMeta(node.status, progresso);
+        let progressTone = progresso > 100.05 ? 'warning' : (progresso >= 100 ? 'success' : (node.status === 'atrasado' ? 'danger' : 'primary'));
 
         // Breadcrumb clicável
         let trilha = this.montarTrilhaAncestrais(node);
         let breadcrumbItems = [
-            UI.span('producao-crumb-root', UI.icon(meta.icone, 'me-1') + meta.titulo)
+            UI.span('producao-crumb-root', UI.icon(catMeta.icone, 'me-1') + catMeta.titulo)
         ];
         trilha.forEach(function(item, idx)
         {
@@ -836,24 +1597,52 @@ class ProducaoView extends View
 
         // Cabeçalho de ações do nó selecionado
         let cardHeaderActions =
-            UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Subitem', 'btn-primary btn-sm btn-add-subitem', { 'data-parent-id': String(node.id) }) +
-            UI.button('', UI.icon('bi-pencil', 'me-1') + 'Editar', 'btn-outline-secondary btn-sm btn-editar-no', { 'data-id': String(node.id) }) +
-            UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-excluir-no', { 'data-id': String(node.id), title: 'Excluir item' });
+            UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Subitem', 'btn-primary btn-sm btn-add-subitem no-print', { 'data-parent-id': String(node.id) }) +
+            UI.button('', UI.icon('bi-pencil', 'me-1') + 'Editar', 'btn-outline-secondary btn-sm btn-editar-no no-print', { 'data-id': String(node.id) }) +
+            UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-excluir-no no-print', { 'data-id': String(node.id), title: 'Excluir item' });
 
         // Metadados e badges principais
         let badgesHtml = UI.div(
             'd-flex align-items-center flex-wrap gap-2 mb-3',
-            r.statusBadge(UI.icon(meta.icone, 'me-1') + meta.titulo, meta.tone) +
+            r.statusBadge(UI.icon(catMeta.icone, 'me-1') + catMeta.titulo, catMeta.tone) +
             (node.codigo ? r.statusBadge(AppApi.esc(node.codigo), 'secondary') : '') +
+            (node.codigo_composicao ? r.statusBadge('Comp. ' + AppApi.esc(node.codigo_composicao), 'info') : '') +
+            (node.unidade ? r.statusBadge('Unid.: ' + AppApi.esc(node.unidade), 'secondary') : '') +
             r.statusBadge(stMeta.label, stMeta.tone) +
-            (temFilhos ? r.statusBadge(filhos.length + ' subitem(ns)', 'primary') : r.statusBadge('Atividade final', 'secondary'))
+            (temFilhos ? r.statusBadge(filhos.length + ' subitem(ns)', 'primary') : r.statusBadge('Atividade final', 'secondary')) +
+            (node.competencia ? r.statusBadge('Base ' + AppApi.formatCompetencia(node.competencia), 'navy') : '')
         );
 
-        // Bloco de progresso (calculado nos pais ou com atalhos rápidos nas folhas)
+        // Resumo financeiro do nó selecionado (4 mini cartões sensíveis ao modo privacidade)
+        let saldoMedir = Math.max(0, metricas.orcado - metricas.medido);
+        let finGridHtml = UI.div(
+            'producao-fin-grid',
+            UI.div('producao-fin-pill',
+                UI.span('producao-fin-pill-label', 'Orçado') +
+                UI.span('producao-fin-pill-val producao-sensitive', AppApi.formatMoeda(metricas.orcado))
+            ) +
+            UI.div('producao-fin-pill',
+                UI.span('producao-fin-pill-label', 'Medido Acumulado') +
+                UI.span('producao-fin-pill-val producao-sensitive text-success', AppApi.formatMoeda(metricas.medido))
+            ) +
+            UI.div('producao-fin-pill',
+                UI.span('producao-fin-pill-label', 'Produção no Mês') +
+                UI.span('producao-fin-pill-val producao-sensitive', metricas.mes > 0 ? AppApi.formatMoeda(metricas.mes) : '—')
+            ) +
+            UI.div('producao-fin-pill',
+                UI.span('producao-fin-pill-label', 'Saldo a Medir') +
+                UI.span('producao-fin-pill-val producao-sensitive text-muted', AppApi.formatMoeda(saldoMedir))
+            )
+        );
+
+        // Bloco de progresso + atalhos rápidos para atividades folha
         let atalhosProgresso = '';
         if (temFilhos)
         {
-            atalhosProgresso = UI.small('Avanço consolidado automaticamente pela média dos subitens desta ramificação.', 'text-muted d-block mt-2');
+            let textoRegra = metricas.ponderado
+                ? 'Avanço consolidado automaticamente de forma ponderada pelo orçamento dos subitens (Medido ÷ Orçado).'
+                : 'Avanço consolidado automaticamente pela média dos subitens desta ramificação.';
+            atalhosProgresso = UI.small(textoRegra, 'text-muted d-block mt-2');
         }
         else
         {
@@ -869,8 +1658,8 @@ class ProducaoView extends View
             }).join('');
 
             atalhosProgresso = UI.div(
-                'd-flex align-items-center justify-content-between flex-wrap gap-2 mt-2',
-                UI.small('Atualização rápida de avanço físico:', 'text-muted') +
+                'd-flex align-items-center justify-content-between flex-wrap gap-2 mt-2 no-print',
+                UI.small('Atualização rápida de avanço físico' + (metricas.ponderado ? ' (recalcula o valor medido):' : ':'), 'text-muted') +
                 UI.div('d-flex align-items-center gap-1', presets)
             );
         }
@@ -879,10 +1668,11 @@ class ProducaoView extends View
             'producao-progress-box mb-3',
             UI.div(
                 'd-flex align-items-center justify-content-between mb-2',
-                UI.span('fw-semibold text-dark', 'Avanço Físico') +
-                UI.span('fs-5 fw-bold text-primary', AppApi.formatNota(progresso))
+                UI.span('fw-semibold text-dark', metricas.ponderado ? 'Avanço Físico-Financeiro' : 'Avanço Físico') +
+                UI.span('fs-5 fw-bold producao-tabular ' + (progresso > 100.05 ? 'text-warning' : 'text-primary'), AppApi.formatNota(progresso))
             ) +
-            r.leanProgress(progresso, progressTone, '10px') +
+            r.leanProgress(Math.min(100, progresso), progressTone, '10px') +
+            finGridHtml +
             atalhosProgresso
         );
 
@@ -894,16 +1684,16 @@ class ProducaoView extends View
             )
             : '';
 
-        // Tabela de subitens diretos
+        // Tabela de subitens diretos (com colunas financeiras + avanço)
         let subitensSection = '';
         let self = this;
         if (temFilhos)
         {
             let rowsHtml = filhos.map(function(filho)
             {
-                let fMeta = self.getStatusMeta(filho.status);
-                let fProg = self.calcularProgressoNo(filho.id);
-                let fTone = fProg >= 100 ? 'success' : (filho.status === 'atrasado' ? 'danger' : 'primary');
+                let fM = self.calcularMetricasNo(filho.id);
+                let fMeta = self.getStatusMeta(filho.status, fM.percentual);
+                let fTone = fM.percentual > 100.05 ? 'warning' : (fM.percentual >= 100 ? 'success' : (filho.status === 'atrasado' ? 'danger' : 'primary'));
                 let netos = self.getChildren(filho.id).length;
 
                 let actionsCell = r.tableActions(
@@ -913,24 +1703,34 @@ class ProducaoView extends View
                     UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-excluir-no', { 'data-id': String(filho.id), title: 'Excluir' })
                 );
 
+                let codeCell =
+                    UI.span('producao-task-code', filho.codigo ? AppApi.esc(filho.codigo) : '—') +
+                    (filho.codigo_composicao ? UI.span('producao-task-comp', AppApi.esc(filho.codigo_composicao)) : '');
+
+                let financeiroCell =
+                    UI.div('producao-sensitive producao-tabular fw-semibold text-dark', AppApi.formatMoeda(fM.medido)) +
+                    UI.small(UI.span('producao-sensitive producao-tabular', 'de ' + AppApi.formatMoeda(fM.orcado)), 'text-muted d-block');
+
                 return UI.tr(
-                    UI.td(filho.codigo ? UI.code(AppApi.esc(filho.codigo)) : '—') +
+                    UI.td(codeCell) +
                     UI.td(
                         UI.element('button', {
                             type: 'button',
                             class: 'btn btn-link btn-sm p-0 text-start fw-semibold text-decoration-none producao-select-node',
                             'data-id': String(filho.id)
                         }, AppApi.esc(filho.nome)) +
+                        (filho.unidade ? UI.span('badge bg-light text-dark border ms-1', AppApi.esc(filho.unidade)) : '') +
                         (netos > 0 ? UI.small(' (' + netos + ' subitens)', 'text-muted ms-1') : '')
                     ) +
+                    UI.td(financeiroCell, 'text-end') +
                     UI.td(r.statusBadge(fMeta.label, fMeta.tone)) +
                     UI.td(
                         UI.div('d-flex align-items-center gap-2',
-                            UI.div('flex-grow-1', r.leanProgress(fProg, fTone, '7px'), { style: 'min-width: 75px;' }) +
-                            UI.small(Math.round(fProg) + '%', 'fw-semibold text-muted')
+                            UI.div('flex-grow-1', r.leanProgress(Math.min(100, fM.percentual), fTone, '7px'), { style: 'min-width: 55px;' }) +
+                            UI.small(Math.round(fM.percentual) + '%', 'fw-semibold text-muted producao-tabular')
                         )
                     ) +
-                    UI.td(actionsCell, 'text-end')
+                    UI.td(actionsCell, 'text-end no-print')
                 );
             }).join('');
 
@@ -939,7 +1739,7 @@ class ProducaoView extends View
                 UI.div(
                     'd-flex align-items-center justify-content-between mb-2',
                     UI.h6(UI.icon('bi-list-nested', 'me-1') + 'Subitens Diretos (' + filhos.length + ')', 'fw-semibold text-dark mb-0') +
-                    UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Novo Subitem', 'btn-outline-primary btn-sm btn-add-subitem', { 'data-parent-id': String(node.id) })
+                    UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Novo Subitem', 'btn-outline-primary btn-sm btn-add-subitem no-print', { 'data-parent-id': String(node.id) })
                 ) +
                 UI.div(
                     'table-responsive',
@@ -947,9 +1747,10 @@ class ProducaoView extends View
                         UI.thead(UI.tr(
                             UI.th('Código') +
                             UI.th('Item') +
+                            UI.th('Medido / Orçado', 'text-end') +
                             UI.th('Status') +
                             UI.th('Avanço') +
-                            UI.th('Ações', 'text-end')
+                            UI.th('Ações', 'text-end no-print')
                         )) +
                         UI.tbody(rowsHtml),
                         'table table-sm table-hover align-middle mb-0'
@@ -960,14 +1761,14 @@ class ProducaoView extends View
         else
         {
             subitensSection = UI.div(
-                'border-top pt-3 mt-3 d-flex align-items-center justify-content-between flex-wrap gap-2',
-                UI.small('Este item ainda não possui subitens na árvore.', 'text-muted') +
+                'border-top pt-3 mt-3 d-flex align-items-center justify-content-between flex-wrap gap-2 no-print',
+                UI.small('Este item é uma atividade final (folha). Você pode desdobrá-lo em subitens se necessário.', 'text-muted') +
                 UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Desdobrar em Subitem', 'btn-outline-primary btn-sm btn-add-subitem', { 'data-parent-id': String(node.id) })
             );
         }
 
         let cardHtml = r.card(
-            UI.icon(meta.icone, 'me-1') + AppApi.esc(node.nome),
+            UI.icon(catMeta.icone, 'me-1') + AppApi.esc(node.nome),
             breadcrumbHtml + badgesHtml + progressoBox + obsBox + subitensSection,
             '',
             '',
@@ -978,28 +1779,378 @@ class ProducaoView extends View
     }
 
     /**
-     * Abre o modal para criação ou edição de um nó na árvore ativa.
+     * Retorna a lista filtrada e ordenada de tarefas (atividades finais) para a tabela geral.
+     */
+    getTarefasFiltradas()
+    {
+        let self = this;
+        let baseNos = this.getNosEscopo();
+
+        let folhas = baseNos.filter(function(n)
+        {
+            return self.getChildren(n.id).length === 0;
+        });
+
+        let enriquecidas = folhas.map(function(n)
+        {
+            let frente = self.getFrenteRaiz(n);
+            let m = self.calcularMetricasNo(n.id);
+            return {
+                node: n,
+                frente: frente,
+                metricas: m
+            };
+        });
+
+        let filtradas = enriquecidas.filter(function(item)
+        {
+            let n = item.node;
+            let f = item.frente;
+            let m = item.metricas;
+
+            if (self.filtroFrenteId && (!f || String(f.id) !== String(self.filtroFrenteId)))
+            {
+                return false;
+            }
+
+            if (self.filtroStatusTarefas)
+            {
+                if (self.filtroStatusTarefas === 'over')
+                {
+                    if (m.percentual <= 100.05) { return false; }
+                }
+                else if (self.filtroStatusTarefas === 'concluido')
+                {
+                    if (!(n.status === 'concluido' || m.percentual >= 99.95)) { return false; }
+                }
+                else if (self.filtroStatusTarefas === 'em_andamento')
+                {
+                    if (!(n.status === 'em_andamento' || (m.percentual > 0 && m.percentual < 99.95 && n.status !== 'atrasado'))) { return false; }
+                }
+                else if (self.filtroStatusTarefas === 'nao_iniciado')
+                {
+                    if (!(n.status === 'nao_iniciado' && m.percentual <= 0)) { return false; }
+                }
+                else if (n.status !== self.filtroStatusTarefas)
+                {
+                    return false;
+                }
+            }
+
+            if (self.filtroBuscaTarefas)
+            {
+                let haystack = (
+                    (n.codigo || '') + ' ' +
+                    (n.codigo_composicao || '') + ' ' +
+                    (n.nome || '') + ' ' +
+                    (n.unidade || '') + ' ' +
+                    (f ? ((f.codigo || '') + ' ' + (f.nome || '')) : '')
+                ).toLowerCase();
+                if (haystack.indexOf(self.filtroBuscaTarefas) === -1)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+
+        if (this.ordenacaoTarefas === 'medido_desc')
+        {
+            filtradas.sort(function(a, b) { return b.metricas.medido - a.metricas.medido; });
+        }
+        else if (this.ordenacaoTarefas === 'orcado_desc')
+        {
+            filtradas.sort(function(a, b) { return b.metricas.orcado - a.metricas.orcado; });
+        }
+        else if (this.ordenacaoTarefas === 'pct_desc')
+        {
+            filtradas.sort(function(a, b) { return b.metricas.percentual - a.metricas.percentual; });
+        }
+        else if (this.ordenacaoTarefas === 'pct_asc')
+        {
+            filtradas.sort(function(a, b) { return a.metricas.percentual - b.metricas.percentual; });
+        }
+
+        return filtradas;
+    }
+
+    /**
+     * Renderiza o card "Detalhamento das Tarefas" (pesquisa, filtros, ordenação e paginação progressiva).
+     */
+    renderTabelaTarefas(apenasCorpo = false)
+    {
+        let r = UI.getRenderer();
+        let self = this;
+        let todasFiltradas = this.getTarefasFiltradas();
+        let visiveis = todasFiltradas.slice(0, this.limiteTarefas);
+
+        let somaMedido = 0;
+        let somaOrcado = 0;
+        todasFiltradas.forEach(function(item)
+        {
+            somaMedido += item.metricas.medido;
+            somaOrcado += item.metricas.orcado;
+        });
+
+        let rowsHtml = '';
+        if (!visiveis.length)
+        {
+            rowsHtml = UI.tr(
+                UI.td(
+                    UI.div('text-center text-muted py-4', 'Nenhuma tarefa corresponde à busca e aos filtros aplicados.'),
+                    '',
+                    { colspan: '8' }
+                )
+            );
+        }
+        else
+        {
+            rowsHtml = visiveis.map(function(item)
+            {
+                let n = item.node;
+                let f = item.frente;
+                let m = item.metricas;
+                let catMeta = self.getCategoriaMeta(n.categoria);
+                let dotCls = self.getPctDotClass(n, m.percentual);
+                let pctTexto = (m.ponderado || m.percentual > 0) ? AppApi.formatNota(m.percentual) : '—';
+
+                let frenteCode = f && f.codigo ? f.codigo : catMeta.titulo;
+                let frenteBadge = r.statusBadge(
+                    AppApi.esc(frenteCode) + ' · ' + catMeta.titulo,
+                    catMeta.tone,
+                    'producao-count-pill'
+                );
+                let frenteWrap = UI.span('', frenteBadge, { title: f ? f.nome : catMeta.titulo });
+
+                let itemCode =
+                    UI.span('producao-task-code', n.codigo ? AppApi.esc(n.codigo) : ('#' + n.id)) +
+                    (n.codigo_composicao ? UI.span('producao-task-comp', AppApi.esc(n.codigo_composicao)) : '');
+
+                let descBtn = UI.element('button', {
+                    type: 'button',
+                    class: 'btn btn-link btn-sm p-0 text-start fw-semibold text-decoration-none text-dark producao-select-node',
+                    'data-id': String(n.id),
+                    'data-scroll-detail': '1'
+                }, AppApi.esc(n.nome));
+
+                let pctCell = UI.span(
+                    'producao-pct-cell',
+                    UI.span('producao-pct-dot ' + dotCls) + UI.span('', pctTexto)
+                );
+
+                let actions = r.tableActions(
+                    UI.button('', UI.icon('bi-bullseye'), 'btn-outline-primary btn-sm producao-select-node', { 'data-id': String(n.id), 'data-scroll-detail': '1', title: 'Focar na árvore' }) +
+                    UI.button('', UI.icon('bi-pencil'), 'btn-outline-secondary btn-sm btn-editar-no', { 'data-id': String(n.id), title: 'Editar tarefa' })
+                );
+
+                return UI.tr(
+                    UI.td(itemCode) +
+                    UI.td(descBtn) +
+                    UI.td(frenteWrap) +
+                    UI.td(n.unidade ? UI.span('badge bg-light text-dark border', AppApi.esc(n.unidade)) : UI.span('text-muted', '—')) +
+                    UI.td(UI.span('producao-sensitive producao-tabular fw-semibold', AppApi.formatMoeda(m.medido)), 'text-end') +
+                    UI.td(UI.span('producao-sensitive producao-tabular text-muted', AppApi.formatMoeda(m.orcado)), 'text-end') +
+                    UI.td(pctCell, 'text-end') +
+                    UI.td(actions, 'text-end no-print')
+                );
+            }).join('');
+        }
+
+        let restantes = todasFiltradas.length - visiveis.length;
+        let paginacaoHtml = '';
+        if (restantes > 0)
+        {
+            paginacaoHtml = UI.div(
+                'd-flex align-items-center justify-content-center gap-2 mt-2 no-print',
+                UI.button('btn-tasks-carregar-mais', UI.icon('bi-plus-circle', 'me-1') + 'Carregar mais (' + Math.min(15, restantes) + ')', 'btn-outline-primary btn-sm') +
+                UI.button('btn-tasks-mostrar-todos', 'Mostrar todos (' + todasFiltradas.length + ')', 'btn-outline-secondary btn-sm')
+            );
+        }
+
+        let pctFiltro = somaOrcado > 0 ? AppApi.formatNota((somaMedido / somaOrcado) * 100) : '—';
+        let rodapeTexto = UI.div(
+            'd-flex align-items-center justify-content-between flex-wrap gap-2 mt-2 small text-muted',
+            UI.span('', 'Exibindo ' + visiveis.length + ' de ' + todasFiltradas.length + ' atividade(s) finais.') +
+            UI.span(
+                'producao-tabular',
+                'Subtotal filtrado: ' +
+                UI.strong(UI.span('producao-sensitive', AppApi.formatMoeda(somaMedido)), 'text-dark') +
+                ' / ' +
+                UI.span('producao-sensitive', AppApi.formatMoeda(somaOrcado)) +
+                ' (' + pctFiltro + ')'
+            )
+        );
+
+        if (apenasCorpo && jQuery('#producao-tasks-tbody').length)
+        {
+            jQuery('#producao-tasks-tbody').html(rowsHtml);
+            jQuery('#producao-tasks-count').text(todasFiltradas.length + ' resultado(s)');
+            jQuery('#producao-tasks-footer-wrap').html(paginacaoHtml + rodapeTexto);
+            return;
+        }
+
+        // Opções do combobox de frente (truncando rótulos muito longos para não quebrar altura do <select>)
+        let frentesOpcoes = [{ value: '', text: 'Todas as frentes', selected: this.filtroFrenteId === '' }];
+        this.getRaizesEscopo().forEach(function(f)
+        {
+            let prefixo = self.categoria === 'todas' ? ((f.categoria === 'habitacao' ? 'HAB' : 'INF') + ' · ') : '';
+            let textoCompleto = prefixo + (f.codigo ? f.codigo + ' - ' : '') + f.nome;
+            let textoCurto = textoCompleto.length > 48 ? (textoCompleto.substring(0, 45) + '...') : textoCompleto;
+            frentesOpcoes.push({
+                value: String(f.id),
+                text: AppApi.esc(textoCurto),
+                selected: String(self.filtroFrenteId) === String(f.id)
+            });
+        });
+
+        let statusOpcoes = [
+            { value: '', text: 'Todos os status', selected: this.filtroStatusTarefas === '' },
+            { value: 'concluido', text: 'Concluído (100%)', selected: this.filtroStatusTarefas === 'concluido' },
+            { value: 'em_andamento', text: 'Em andamento', selected: this.filtroStatusTarefas === 'em_andamento' },
+            { value: 'atrasado', text: 'Atrasado', selected: this.filtroStatusTarefas === 'atrasado' },
+            { value: 'nao_iniciado', text: 'Não iniciado (0%)', selected: this.filtroStatusTarefas === 'nao_iniciado' },
+            { value: 'over', text: 'Acima do orçado (>100%)', selected: this.filtroStatusTarefas === 'over' }
+        ];
+
+        let sortOpcoes = [
+            { value: 'arvore', text: 'Ordem da árvore', selected: this.ordenacaoTarefas === 'arvore' },
+            { value: 'medido_desc', text: 'Maior valor medido', selected: this.ordenacaoTarefas === 'medido_desc' },
+            { value: 'orcado_desc', text: 'Maior orçamento', selected: this.ordenacaoTarefas === 'orcado_desc' },
+            { value: 'pct_desc', text: 'Maior % avanço', selected: this.ordenacaoTarefas === 'pct_desc' },
+            { value: 'pct_asc', text: 'Menor % avanço', selected: this.ordenacaoTarefas === 'pct_asc' }
+        ];
+
+        let searchGroup = UI.div(
+            'input-group input-group-sm',
+            UI.span('input-group-text bg-white border-end-0 text-muted', UI.icon('bi-search')) +
+            UI.element('input', {
+                type: 'text',
+                id: 'producao-tasks-search',
+                class: 'form-control border-start-0',
+                placeholder: 'Buscar tarefa, código ou frente...',
+                value: this.filtroBuscaTarefas
+            }),
+            { style: 'min-width: 230px; max-width: 280px;' }
+        );
+
+        let temFiltroAtivo = !!(this.filtroBuscaTarefas || this.filtroFrenteId || this.filtroStatusTarefas || this.ordenacaoTarefas !== 'arvore');
+        let limparBtn = temFiltroAtivo
+            ? UI.button('btn-tasks-limpar-filtros', UI.icon('bi-x-circle', 'me-1') + 'Limpar', 'btn-outline-secondary btn-sm')
+            : '';
+
+        let toolbarLeft =
+            searchGroup +
+            r.nativeSelect('producao-tasks-frente', '', frentesOpcoes, false, 'form-select-sm w-auto producao-frente-select') +
+            r.nativeSelect('producao-tasks-status', '', statusOpcoes, false, 'form-select-sm w-auto') +
+            r.nativeSelect('producao-tasks-sort', '', sortOpcoes, false, 'form-select-sm w-auto') +
+            limparBtn;
+
+        let toolbarRight = r.statusBadge(todasFiltradas.length + ' resultado(s)', 'secondary', 'producao-count-pill');
+        let toolbar = UI.div('producao-tasks-toolbar', r.tableToolbar(toolbarLeft, UI.span('', toolbarRight, { id: 'producao-tasks-count-wrap' })));
+
+        let tableHtml = UI.div(
+            'producao-tasks-scroll',
+            UI.table(
+                UI.thead(UI.tr(
+                    UI.th('Item') +
+                    UI.th('Descrição') +
+                    UI.th('Frente') +
+                    UI.th('Unid.') +
+                    UI.th('Medido até a data', 'text-end') +
+                    UI.th('Orçado', 'text-end') +
+                    UI.th('% do Orçamento', 'text-end') +
+                    UI.th('Ações', 'text-end no-print')
+                )) +
+                UI.tbody(rowsHtml, '', { id: 'producao-tasks-tbody' }),
+                'table table-sm table-hover align-middle producao-tasks-table'
+            )
+        );
+
+        let footerWrap = UI.div('', paginacaoHtml + rodapeTexto, { id: 'producao-tasks-footer-wrap' });
+
+        let cardHtml = r.card(
+            UI.icon('bi-table', 'me-1') + 'Detalhamento das Tarefas',
+            toolbar + tableHtml + footerWrap,
+            '',
+            '',
+            UI.span('small text-muted', todasFiltradas.length + ' resultado(s)', { id: 'producao-tasks-count' })
+        );
+
+        jQuery('#producao-tasks-container').html(cardHtml);
+    }
+
+    /**
+     * Exporta as tarefas atualmente filtradas para arquivo CSV compatível com Excel.
+     */
+    exportarTarefasCsv()
+    {
+        let tarefas = this.getTarefasFiltradas();
+        if (!tarefas.length)
+        {
+            AppApi.toast('Não há tarefas para exportar com os filtros atuais.', 'warning');
+            return;
+        }
+        let obra = this.getObraAtual();
+        let slugObra = (obra ? obra.nome : 'obra').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        let headers = ['Aba', 'Frente', 'Codigo WBS', 'Composicao', 'Descricao', 'Unidade', 'Medido Acumulado', 'Orcado', 'Producao Mes', '% Avanco', 'Status', 'Competencia'];
+        let ocultar = ProducaoView.ocultarValores;
+
+        let rows = tarefas.map(function(item)
+        {
+            let n = item.node;
+            let f = item.frente;
+            let m = item.metricas;
+            return [
+                n.categoria === 'habitacao' ? 'Habitação' : 'Infra',
+                f ? ((f.codigo ? f.codigo + ' - ' : '') + f.nome) : '',
+                n.codigo || '',
+                n.codigo_composicao || '',
+                n.nome || '',
+                n.unidade || '',
+                ocultar ? '***' : m.medido.toFixed(2).replace('.', ','),
+                ocultar ? '***' : m.orcado.toFixed(2).replace('.', ','),
+                ocultar ? '***' : m.mes.toFixed(2).replace('.', ','),
+                m.percentual.toFixed(1).replace('.', ',') + '%',
+                n.status || '',
+                AppApi.formatCompetencia(n.competencia || '')
+            ];
+        });
+
+        AppApi.exportCsv('producao-' + slugObra + '-' + this.categoria + '.csv', headers, rows);
+        AppApi.toast('Exportação CSV concluída (' + tarefas.length + ' tarefas).', 'success');
+    }
+
+    /**
+     * Abre o modal para criação ou edição de um nó na árvore de Produção.
      */
     abrirModalNo(opts = {})
     {
-        let meta = this.getCategoriaMeta();
         let node = opts.node || null;
         let parentId = node ? (node.parent_id || '') : (opts.parentId || '');
         let parentNode = parentId ? this.findNode(parentId) : null;
+        let cat = node ? node.categoria : (opts.categoria || (this.categoria === 'infra' ? 'infra' : 'habitacao'));
+        let catMeta = this.getCategoriaMeta(cat);
 
-        jQuery('#modal-producao-noLabel').text(node ? 'Editar Item de ' + meta.titulo : 'Novo Item em ' + meta.titulo);
+        jQuery('#modal-producao-noLabel').text(node ? 'Editar Item de ' + catMeta.titulo : 'Novo Item em ' + catMeta.titulo);
         jQuery('#no-id').val(node ? String(node.id) : '');
         jQuery('#no-obra-id').val(String(this.obraIdSelecionada || ''));
         jQuery('#no-parent-id').val(parentId ? String(parentId) : '');
-        jQuery('#no-categoria').val(this.categoria);
+        jQuery('#no-categoria-select').val(cat).prop('disabled', !opts.permitirTrocarCategoria);
         jQuery('#no-codigo').val(node ? (node.codigo || '') : '');
+        jQuery('#no-composicao').val(node ? (node.codigo_composicao || '') : '');
         jQuery('#no-nome').val(node ? (node.nome || '') : '');
+        jQuery('#no-unidade').val(node ? (node.unidade || '') : '');
+        jQuery('#no-valor-orcado').val(node ? Number(node.valor_orcado || 0) : 0);
+        jQuery('#no-valor-medido').val(node ? Number(node.valor_medido_acumulado || 0) : 0);
+        jQuery('#no-valor-mes').val(node ? Number(node.valor_medido_mes || 0) : 0);
         jQuery('#no-status').val(node ? (node.status || 'nao_iniciado') : 'nao_iniciado');
-        jQuery('#no-progresso').val(node ? String(Math.round(Number(node.progresso || 0))) : '0');
-        jQuery('#no-ordem').val(node ? String(Number(node.ordem || 0)) : String(this.getChildren(parentId ? Number(parentId) : null).length + 1));
+        jQuery('#no-progresso').val(node ? String(Math.round(Number(node.progresso || 0) * 10) / 10) : '0');
+        jQuery('#no-competencia').val(node && node.competencia ? String(node.competencia) : this.getCompetenciaAtual());
+        jQuery('#no-ordem').val(node ? String(Number(node.ordem || 0)) : String(this.getChildren(parentId ? Number(parentId) : null, cat).length + 1));
         jQuery('#no-observacoes').val(node ? (node.observacoes || '') : '');
 
-        let contextoTexto = 'Árvore: ' + meta.titulo + (parentNode ? ' · Vinculado a: ' + parentNode.nome : ' · Item Raiz');
+        let contextoTexto = 'Árvore: ' + catMeta.titulo + (parentNode ? ' · Vinculado a: ' + parentNode.nome : ' · Frente / Item Raiz');
         jQuery('#no-contexto-info').text(contextoTexto);
 
         UI.showModal('modal-producao-no');
@@ -1015,14 +2166,27 @@ class ProducaoView extends View
     async salvarNo()
     {
         let id = jQuery('#no-id').val();
+        let valorOrcado = AppApi.parseMoney(jQuery('#no-valor-orcado').val());
+        let valorMedido = AppApi.parseMoney(jQuery('#no-valor-medido').val());
+        let valorMes = AppApi.parseMoney(jQuery('#no-valor-mes').val());
+        let progresso = valorOrcado > 0
+            ? Math.round(((valorMedido / valorOrcado) * 100) * 100) / 100
+            : Number(jQuery('#no-progresso').val() || 0);
+
         let payload = {
             obra_id: Number(jQuery('#no-obra-id').val() || this.obraIdSelecionada || 0),
-            categoria: this.categoria,
+            categoria: String(jQuery('#no-categoria-select').val() || 'habitacao').toLowerCase(),
             parent_id: jQuery('#no-parent-id').val() ? Number(jQuery('#no-parent-id').val()) : null,
             codigo: String(jQuery('#no-codigo').val() || '').trim(),
+            codigo_composicao: String(jQuery('#no-composicao').val() || '').trim(),
             nome: String(jQuery('#no-nome').val() || '').trim(),
+            unidade: String(jQuery('#no-unidade').val() || '').trim().toUpperCase(),
+            valor_orcado: valorOrcado,
+            valor_medido_acumulado: valorMedido,
+            valor_medido_mes: valorMes,
+            competencia: String(jQuery('#no-competencia').val() || '').trim() || this.getCompetenciaAtual(),
             status: jQuery('#no-status').val() || 'nao_iniciado',
-            progresso: Number(jQuery('#no-progresso').val() || 0),
+            progresso: progresso,
             ordem: Number(jQuery('#no-ordem').val() || 0),
             observacoes: String(jQuery('#no-observacoes').val() || '').trim()
         };

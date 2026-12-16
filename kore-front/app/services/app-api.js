@@ -172,6 +172,110 @@ class AppApi
     }
 
     /**
+     * Formata um valor monetário no padrão brasileiro (ex.: 13027144.36 -> "R$ 13.027.144,36").
+     */
+    static formatMoeda(valor, permitirTraco = false)
+    {
+        if (valor === null || valor === undefined || valor === '' || isNaN(Number(valor)))
+        {
+            return '—';
+        }
+        let num = Number(valor);
+        if (permitirTraco && num === 0)
+        {
+            return '—';
+        }
+        return new Intl.NumberFormat('pt-BR', {
+            style: 'currency',
+            currency: 'BRL',
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        }).format(num);
+    }
+
+    /**
+     * Converte entrada textual ou numérica (ex.: "1.250,50" ou "1250.5") para número float seguro.
+     */
+    static parseMoney(valor)
+    {
+        if (valor === null || valor === undefined || valor === '')
+        {
+            return 0;
+        }
+        if (typeof valor === 'number')
+        {
+            return isNaN(valor) ? 0 : Math.max(0, Math.round(valor * 100) / 100);
+        }
+        let clean = String(valor).replace(/R\$/g, '').replace(/\s+/g, '').trim();
+        if (clean.indexOf(',') !== -1 && clean.indexOf('.') !== -1)
+        {
+            clean = clean.replace(/\./g, '').replace(',', '.');
+        }
+        else if (clean.indexOf(',') !== -1)
+        {
+            clean = clean.replace(',', '.');
+        }
+        let num = parseFloat(clean);
+        return isNaN(num) ? 0 : Math.max(0, Math.round(num * 100) / 100);
+    }
+
+    /**
+     * Formata competência YYYY-MM em forma curta ("Nov/26") ou longa ("Novembro/2026").
+     */
+    static formatCompetencia(comp, longa = false)
+    {
+        if (!comp)
+        {
+            return '—';
+        }
+        let str = String(comp).trim();
+        let match = str.match(/^(\d{4})-(\d{2})$/);
+        if (!match)
+        {
+            return str;
+        }
+        let ano = match[1];
+        let mesIdx = parseInt(match[2], 10) - 1;
+        let curtos = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+        let longos = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+        if (mesIdx < 0 || mesIdx > 11)
+        {
+            return str;
+        }
+        return longa ? (longos[mesIdx] + '/' + ano) : (curtos[mesIdx] + '/' + ano.slice(-2));
+    }
+
+    /**
+     * Exporta um conjunto de linhas para arquivo CSV (UTF-8 com BOM para abrir acentos corretamente no Excel).
+     */
+    static exportCsv(filename, headers, rows)
+    {
+        let escapeCell = function(val)
+        {
+            let str = String(val === null || val === undefined ? '' : val);
+            if (/[;"\r\n]/.test(str))
+            {
+                return '"' + str.replace(/"/g, '""') + '"';
+            }
+            return str;
+        };
+        let lines = [headers.map(escapeCell).join(';')];
+        rows.forEach(function(r)
+        {
+            lines.push(r.map(escapeCell).join(';'));
+        });
+        let blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        let url = URL.createObjectURL(blob);
+        let link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', filename || 'exportacao.csv');
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+    }
+
+    /**
      * Atualiza o título na barra superior e destaca o link ativo no menu lateral.
      */
     static setPageTitle(title, activeHash)
