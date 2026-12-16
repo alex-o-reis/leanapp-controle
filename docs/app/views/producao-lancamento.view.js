@@ -291,6 +291,33 @@ class ProducaoLancamentoView extends View
             self.renderGrade();
         });
 
+        // Máscara pt-BR nos campos de lançamento (BLOCOS e PRODUÇÃO MENSAL)
+        jQuery(document).on('focus.producaoLancView', '.lanc-in-bloco, .lanc-in-prod-mensal', function()
+        {
+            let $el = jQuery(this);
+            let cur = String($el.val() || '').trim();
+            if (cur !== '')
+            {
+                let num = ProducaoGradesView.parsePtBrNumber(cur);
+                $el.val(num.toFixed(2).replace('.', ','));
+            }
+            setTimeout(function() { $el.trigger('select'); }, 0);
+        });
+
+        jQuery(document).on('blur.producaoLancView', '.lanc-in-bloco, .lanc-in-prod-mensal', function()
+        {
+            let $el = jQuery(this);
+            let isInfra = $el.hasClass('lanc-in-prod-mensal');
+            let raw = String($el.val() || '').trim();
+            let num = Math.max(0, ProducaoGradesView.parsePtBrNumber(raw));
+            if (isInfra && num <= 0)
+            {
+                $el.val('');
+                return;
+            }
+            $el.val(self.formatQty(num));
+        });
+
         // Edição inline de PRODUÇÃO MENSAL direta (Infra) — colunas base são editadas exclusivamente no Cadastro de Grade
         jQuery(document).on('input.producaoLancView', '.lanc-in-prod-mensal', function()
         {
@@ -298,7 +325,7 @@ class ProducaoLancamentoView extends View
             let item = self.findItem(noId);
             if (!item) { return; }
 
-            let novaQtdMes = Math.max(0, Number(jQuery(this).val() || 0));
+            let novaQtdMes = Math.max(0, ProducaoGradesView.parsePtBrNumber(jQuery(this).val()));
             self.registrarAlteracao(item, { producao_qtd_mes: novaQtdMes });
             self.atualizarCalculosLinha(jQuery(this).closest('tr'), item);
             self.renderKpis();
@@ -314,7 +341,7 @@ class ProducaoLancamentoView extends View
 
             let estado = self.getEstadoLinha(item);
             let novosBlocos = Object.assign({}, estado.blocos);
-            novosBlocos[bloco] = Math.max(0, Number(jQuery(this).val() || 0));
+            novosBlocos[bloco] = Math.max(0, ProducaoGradesView.parsePtBrNumber(jQuery(this).val()));
 
             self.registrarAlteracao(item, { blocos: novosBlocos });
             self.atualizarCalculosLinha(jQuery(this).closest('tr'), item);
@@ -1083,10 +1110,10 @@ class ProducaoLancamentoView extends View
                     let vBloco = Number(est.blocos[b] || 0);
                     let vAnt = Number((it.blocos_anterior && it.blocos_anterior[b]) || 0);
                     let inp = UI.element('input', {
-                        type: 'number', step: '0.01', min: '0',
+                        type: 'text', inputmode: 'decimal',
                         class: 'lanc-sheet-input lanc-in-bloco',
                         'data-no-id': String(it.no_id), 'data-bloco': b, 'data-col-nav': 'bloco_' + b,
-                        value: vBloco.toFixed(2)
+                        value: self.formatQty(vBloco)
                     });
                     let hint = vAnt > 0 ? UI.span('lanc-bloco-ant-hint', 'ant: ' + self.formatQty(vAnt)) : '';
                     return UI.td(inp + hint, 'lanc-col-bloco');
@@ -1147,10 +1174,11 @@ class ProducaoLancamentoView extends View
 
                 let vAntQtd = Number(it.producao_qtd_anterior || 0);
                 let inputProdMes = UI.element('input', {
-                    type: 'number', step: '0.01', min: '0',
+                    type: 'text', inputmode: 'decimal',
                     class: 'lanc-sheet-input lanc-in-bloco lanc-in-prod-mensal',
                     'data-no-id': String(it.no_id), 'data-col-nav': 'inf_prod_mes',
-                    value: est.producao_qtd_mes > 0 ? est.producao_qtd_mes.toFixed(2) : ''
+                    placeholder: '0,00',
+                    value: est.producao_qtd_mes > 0 ? self.formatQty(est.producao_qtd_mes) : ''
                 });
                 let hintAnt = vAntQtd > 0 ? UI.span('lanc-bloco-ant-hint', 'ant: ' + self.formatQty(vAntQtd)) : '';
 

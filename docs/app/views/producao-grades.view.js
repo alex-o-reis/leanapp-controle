@@ -32,6 +32,46 @@ class ProducaoGradesView extends View
     }
 
     /**
+     * Converte entrada numérica/monetária brasileira (ex.: "R$ 1.800.000,50", "6.000,00", "12,5%") em float.
+     */
+    static parsePtBrNumber(raw)
+    {
+        if (raw === null || raw === undefined) { return 0; }
+        if (typeof raw === 'number') { return isNaN(raw) ? 0 : raw; }
+        let clean = String(raw).replace(/[R$\s%]/g, '').trim();
+        if (!clean) { return 0; }
+        if (clean.indexOf(',') !== -1 && clean.indexOf('.') !== -1)
+        {
+            clean = clean.replace(/\./g, '').replace(',', '.');
+        }
+        else if (clean.indexOf(',') !== -1)
+        {
+            clean = clean.replace(',', '.');
+        }
+        else if (/^\d{1,3}(\.\d{3})+$/.test(clean))
+        {
+            clean = clean.replace(/\./g, '');
+        }
+        let num = parseFloat(clean);
+        return isNaN(num) ? 0 : num;
+    }
+
+    /**
+     * Formata valor para exibição mascarada pt-BR dentro da célula editável.
+     */
+    formatMaskedValue(val, maskType, allowEmpty = false)
+    {
+        if (allowEmpty && (val === null || val === undefined || val === ''))
+        {
+            return '';
+        }
+        let num = ProducaoGradesView.parsePtBrNumber(val);
+        if (maskType === 'currency') { return AppApi.formatMoeda(num); }
+        if (maskType === 'percent') { return this.formatQty(num) + '%'; }
+        return this.formatQty(num);
+    }
+
+    /**
      * Retorna a definição padrão de colunas para cada aba da Grade (Habitação ou Infra).
      */
     static getDefaultColunas(catKey)
@@ -45,7 +85,7 @@ class ProducaoGradesView extends View
                 { key: 'unidade', label: 'UND.', type: 'text', system: true, visible: true, required: false },
                 { key: 'quantidade_total', label: 'QUANT. TOTAL INICIAL', type: 'number', system: true, visible: true, required: false },
                 { key: 'quantidade_revisada', label: 'QUANT. TOTAL REVISADA', type: 'number', system: true, visible: true, required: false },
-                { key: 'valor_orcado', label: 'ORÇADO (R$)', type: 'currency', system: true, visible: true, required: false }
+                { key: 'valor_orcado', label: 'ORÇADO TOTAL (R$)', type: 'currency', system: true, visible: true, required: false }
             ];
         }
         return [
@@ -56,8 +96,8 @@ class ProducaoGradesView extends View
             { key: 'quantidade_total', label: 'QUANT. TOTAL', type: 'number', system: true, visible: true, required: false },
             { key: 'qtd_por_apto_prev', label: 'PREV.', type: 'computed', system: true, visible: true, required: false },
             { key: 'qtd_por_apto_real', label: 'REAL', type: 'number', system: true, visible: true, required: false },
-            { key: 'qtd_divisao', label: 'QTDE DIVISÃO', type: 'number', system: true, visible: true, required: false },
-            { key: 'valor_orcado', label: 'ORÇADO (R$)', type: 'currency', system: true, visible: true, required: false }
+            { key: 'qtd_divisao', label: 'QTDE PARA DIVISÃO', type: 'number', system: true, visible: true, required: false },
+            { key: 'valor_orcado', label: 'ORÇADO TOTAL (R$)', type: 'currency', system: true, visible: true, required: false }
         ];
     }
 
@@ -608,7 +648,42 @@ class ProducaoGradesView extends View
             self.renderDetalhesGrade(true);
         });
 
-        // Edição inline de qualquer campo da base da Grade
+        // Edição inline de qualquer campo da base da Grade (com máscara pt-BR unificada ao Lançamento)
+        jQuery(document).on('focus.producaoGradesView', '.grade-inline-input[data-num-mask]', function()
+        {
+            let $el = jQuery(this);
+            let cur = String($el.val() || '').trim();
+            if (cur !== '')
+            {
+                let num = ProducaoGradesView.parsePtBrNumber(cur);
+                $el.val(num.toFixed(2).replace('.', ','));
+            }
+            setTimeout(function() { $el.trigger('select'); }, 0);
+        });
+
+        jQuery(document).on('blur.producaoGradesView', '.grade-inline-input[data-num-mask]', function()
+        {
+            let $el = jQuery(this);
+            let maskType = String($el.attr('data-num-mask') || 'qty');
+            let allowEmpty = $el.attr('data-allow-empty') === '1';
+            let raw = String($el.val() || '').trim();
+            if (allowEmpty && raw === '')
+            {
+                $el.val('');
+                return;
+            }
+            let num = ProducaoGradesView.parsePtBrNumber(raw);
+            let field = String($el.attr('data-field') || '');
+            if (field === 'qtd_divisao') { num = Math.max(0.01, num || 1); }
+            else { num = Math.max(0, num); }
+            if (field === 'quantidade_revisada' && num <= 0)
+            {
+                $el.val('');
+                return;
+            }
+            $el.val(self.formatMaskedValue(num, maskType, false));
+        });
+
         jQuery(document).on('input.producaoGradesView', '.grade-inline-input', function()
         {
             let $el = jQuery(this);
@@ -632,7 +707,7 @@ class ProducaoGradesView extends View
                 else
                 {
                     let str = String(raw || '').trim();
-                    nextExtras[field] = str === '' ? '' : Number(str);
+                    nextExtras[field] = str === '' ? '' : ProducaoGradesView.parsePtBrNumber(str);
                 }
                 patch.dados_extras = nextExtras;
             }
@@ -643,28 +718,28 @@ class ProducaoGradesView extends View
             else if (field === 'quantidade_revisada')
             {
                 let str = String(raw || '').trim();
-                let v = str === '' ? null : Math.max(0, Number(str || 0));
+                let v = str === '' ? null : Math.max(0, ProducaoGradesView.parsePtBrNumber(str));
                 patch.quantidade_revisada = (v !== null && v > 0) ? v : null;
             }
             else if (field === 'quantidade_total' || field === 'qtd_divisao')
             {
                 let oldPrev = est.qtd_divisao > 0 ? (est.quantidade_total / est.qtd_divisao) : 0;
                 let realIgualPrev = Math.abs(est.qtd_por_apto_real - oldPrev) < 0.01;
-                let novoQtd = field === 'quantidade_total' ? Math.max(0, Number(raw || 0)) : est.quantidade_total;
-                let novoDiv = field === 'qtd_divisao' ? Math.max(0.01, Number(raw || 1)) : est.qtd_divisao;
+                let novoQtd = field === 'quantidade_total' ? Math.max(0, ProducaoGradesView.parsePtBrNumber(raw)) : est.quantidade_total;
+                let novoDiv = field === 'qtd_divisao' ? Math.max(0.01, ProducaoGradesView.parsePtBrNumber(raw) || 1) : est.qtd_divisao;
                 let novoPrev = novoQtd / novoDiv;
                 patch.quantidade_total = novoQtd;
                 patch.qtd_divisao = novoDiv;
                 if (realIgualPrev)
                 {
                     patch.qtd_por_apto_real = Math.round(novoPrev * 10000) / 10000;
-                    $el.closest('tr').find('.grade-inline-input[data-field="qtd_por_apto_real"]').val(patch.qtd_por_apto_real.toFixed(2));
+                    $el.closest('tr').find('.grade-inline-input[data-field="qtd_por_apto_real"]').val(self.formatQty(patch.qtd_por_apto_real));
                 }
                 $el.closest('tr').find('.grade-cell-prev').text(self.formatQty(novoPrev));
             }
             else if (field === 'qtd_por_apto_real' || field === 'valor_orcado')
             {
-                patch[field] = Math.max(0, Number(raw || 0));
+                patch[field] = Math.max(0, ProducaoGradesView.parsePtBrNumber(raw));
             }
 
             self.registrarAlteracaoGrade(orig, patch);
@@ -1301,25 +1376,25 @@ class ProducaoGradesView extends View
             return !!folhaOk[String(it.id)];
         });
 
-        let makeInput = function(itId, field, value, type = 'text', extraCls = '', nav = '', extraAttrs = {})
+        let makeInput = function(itId, field, value, maskType = null, extraCls = '', nav = '', extraAttrs = {})
         {
             let attrs = Object.assign({
-                type: type,
+                type: 'text',
                 class: 'lanc-sheet-input grade-inline-input ' + extraCls,
                 'data-id': String(itId),
                 'data-field': field,
                 'data-col-nav': nav || field,
                 value: value
             }, extraAttrs);
-            if (type === 'number')
+            if (maskType)
             {
-                attrs.step = '0.01';
-                attrs.min = field === 'qtd_divisao' ? '0.01' : '0';
+                attrs.inputmode = 'decimal';
+                attrs['data-num-mask'] = maskType;
             }
             return UI.element('input', attrs);
         };
 
-        // Construtor dinâmico de tabela editável inline (respeita nomes, ordem, visibilidade e colunas criadas)
+        // Construtor dinâmico de tabela editável inline (mesma máscara pt-BR e cabeçalhos do Lançamento de Produção)
         let buildDynamicTable = function(catKey, lista)
         {
             let cols = self.getColunasAtuais(catKey).filter(function(c) { return c.visible !== false; });
@@ -1334,6 +1409,7 @@ class ProducaoGradesView extends View
             {
                 if (col.key === 'codigo' || col.key === 'codigo_composicao' || col.key === 'unidade') { return 'text-center'; }
                 if (col.key === 'nome' || (!col.system && col.type === 'text')) { return 'text-start'; }
+                if (col.key === 'valor_orcado' || col.type === 'currency') { return 'text-end lanc-th-fin'; }
                 return 'text-end';
             };
 
@@ -1346,7 +1422,7 @@ class ProducaoGradesView extends View
                     let c = cols[i];
                     if (i === idxPrev)
                     {
-                        row1 += UI.th('QUANT. POR APTO', 'text-center', { colspan: '2' });
+                        row1 += UI.th('QUANTIDADE POR APTO', 'text-center lanc-th-group', { colspan: '2' });
                         i++; // pula idxReal
                     }
                     else
@@ -1356,8 +1432,8 @@ class ProducaoGradesView extends View
                 }
                 row1 += UI.th('AÇÕES', 'text-end', { rowspan: '2' });
                 let row2 =
-                    UI.th(AppApi.esc(cols[idxPrev].label), 'text-end') +
-                    UI.th(AppApi.esc(cols[idxReal].label), 'text-end');
+                    UI.th(AppApi.esc(cols[idxPrev].label), 'text-end lanc-th-sub') +
+                    UI.th(AppApi.esc(cols[idxReal].label), 'text-end lanc-th-sub');
                 theadHtml = UI.thead(UI.tr(row1) + UI.tr(row2));
             }
             else
@@ -1393,14 +1469,14 @@ class ProducaoGradesView extends View
                             {
                                 cells += UI.td('');
                             }
-                            cells += UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text fw-bold', navPrefix + 'codigo'), 'lanc-col-item');
+                            cells += UI.td(makeInput(it.id, 'codigo', est.codigo, null, 'lanc-sheet-input-text fw-bold', navPrefix + 'codigo'), 'lanc-col-item');
                             for (let i = idxCod + 1; i < idxNome; i++)
                             {
                                 cells += UI.td('', cols[i].key === 'codigo_composicao' ? 'lanc-col-comp' : '');
                             }
                             let spanRest = cols.length - idxNome;
                             cells += UI.td(
-                                makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text fw-bold text-uppercase', navPrefix + 'nome'),
+                                makeInput(it.id, 'nome', est.nome, null, 'lanc-sheet-input-text fw-bold text-uppercase', navPrefix + 'nome'),
                                 '',
                                 spanRest > 1 ? { colspan: String(spanRest) } : {}
                             );
@@ -1411,11 +1487,11 @@ class ProducaoGradesView extends View
                             {
                                 if (c.key === 'codigo')
                                 {
-                                    return UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text fw-bold', navPrefix + 'codigo'), 'lanc-col-item');
+                                    return UI.td(makeInput(it.id, 'codigo', est.codigo, null, 'lanc-sheet-input-text fw-bold', navPrefix + 'codigo'), 'lanc-col-item');
                                 }
                                 if (c.key === 'nome')
                                 {
-                                    return UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text fw-bold text-uppercase', navPrefix + 'nome'), 'lanc-col-desc');
+                                    return UI.td(makeInput(it.id, 'nome', est.nome, null, 'lanc-sheet-input-text fw-bold text-uppercase', navPrefix + 'nome'), 'lanc-col-desc');
                                 }
                                 return UI.td('');
                             }).join('');
@@ -1428,27 +1504,28 @@ class ProducaoGradesView extends View
                         let k = col.key;
                         if (k === 'codigo')
                         {
-                            return UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text', navPrefix + 'codigo'), 'lanc-col-item');
+                            return UI.td(makeInput(it.id, 'codigo', est.codigo, null, 'lanc-sheet-input-text', navPrefix + 'codigo'), 'lanc-col-item');
                         }
                         if (k === 'codigo_composicao')
                         {
-                            return UI.td(makeInput(it.id, 'codigo_composicao', est.codigo_composicao, 'text', 'text-center', navPrefix + 'comp'), 'lanc-col-comp');
+                            return UI.td(makeInput(it.id, 'codigo_composicao', est.codigo_composicao, null, 'text-center', navPrefix + 'comp'), 'lanc-col-comp');
                         }
                         if (k === 'nome')
                         {
-                            return UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text', navPrefix + 'nome'), 'lanc-col-desc');
+                            return UI.td(makeInput(it.id, 'nome', est.nome, null, 'lanc-sheet-input-text', navPrefix + 'nome'), 'lanc-col-desc');
                         }
                         if (k === 'unidade')
                         {
-                            return UI.td(makeInput(it.id, 'unidade', est.unidade, 'text', 'text-center', navPrefix + 'und'), 'lanc-col-und');
+                            return UI.td(makeInput(it.id, 'unidade', est.unidade, null, 'text-center', navPrefix + 'und'), 'lanc-col-und');
                         }
                         if (k === 'quantidade_total')
                         {
-                            return UI.td(makeInput(it.id, 'quantidade_total', est.quantidade_total.toFixed(2), 'number', '', navPrefix + 'qtd'), 'lanc-col-num');
+                            return UI.td(makeInput(it.id, 'quantidade_total', self.formatQty(est.quantidade_total), 'qty', '', navPrefix + 'qtd'), 'lanc-col-num');
                         }
                         if (k === 'quantidade_revisada')
                         {
-                            return UI.td(makeInput(it.id, 'quantidade_revisada', est.quantidade_revisada !== null ? est.quantidade_revisada.toFixed(2) : '', 'number', '', navPrefix + 'qtd_rev', { placeholder: '—' }), 'lanc-col-num');
+                            let valRev = est.quantidade_revisada !== null ? self.formatQty(est.quantidade_revisada) : '';
+                            return UI.td(makeInput(it.id, 'quantidade_revisada', valRev, 'qty', '', navPrefix + 'qtd_rev', { placeholder: '—', 'data-allow-empty': '1' }), 'lanc-col-num');
                         }
                         if (k === 'qtd_por_apto_prev')
                         {
@@ -1456,28 +1533,32 @@ class ProducaoGradesView extends View
                         }
                         if (k === 'qtd_por_apto_real')
                         {
-                            return UI.td(makeInput(it.id, 'qtd_por_apto_real', est.qtd_por_apto_real.toFixed(2), 'number', 'fw-semibold', navPrefix + 'real'), 'lanc-col-num');
+                            return UI.td(makeInput(it.id, 'qtd_por_apto_real', self.formatQty(est.qtd_por_apto_real), 'qty', 'fw-semibold', navPrefix + 'real'), 'lanc-col-num');
                         }
                         if (k === 'qtd_divisao')
                         {
-                            return UI.td(makeInput(it.id, 'qtd_divisao', est.qtd_divisao.toFixed(2), 'number', '', navPrefix + 'div'), 'lanc-col-num');
+                            return UI.td(makeInput(it.id, 'qtd_divisao', self.formatQty(est.qtd_divisao), 'qty', '', navPrefix + 'div'), 'lanc-col-num');
                         }
                         if (k === 'valor_orcado')
                         {
-                            return UI.td(makeInput(it.id, 'valor_orcado', est.valor_orcado.toFixed(2), 'number', 'fw-semibold', navPrefix + 'orc'), 'lanc-col-num');
+                            return UI.td(makeInput(it.id, 'valor_orcado', AppApi.formatMoeda(est.valor_orcado), 'currency', 'fw-semibold', navPrefix + 'orc'), 'lanc-col-fin');
                         }
 
                         // Coluna personalizada criada pelo usuário (salva em dados_extras)
                         let rawVal = (est.dados_extras && est.dados_extras[k] !== undefined && est.dados_extras[k] !== null) ? est.dados_extras[k] : '';
                         let isNum = col.type === 'number' || col.type === 'currency' || col.type === 'percent';
-                        let dispVal = (isNum && rawVal !== '' && !isNaN(Number(rawVal))) ? Number(rawVal).toFixed(2) : String(rawVal);
+                        let maskT = col.type === 'currency' ? 'currency' : (col.type === 'percent' ? 'percent' : (col.type === 'number' ? 'qty' : null));
+                        let dispVal = isNum
+                            ? self.formatMaskedValue(rawVal, maskT, true)
+                            : String(rawVal);
                         let inpCls = isNum ? '' : 'lanc-sheet-input-text';
-                        let tdCls = isNum ? 'lanc-col-num' : 'lanc-col-extra-text';
+                        let tdCls = col.type === 'currency' ? 'lanc-col-fin' : (isNum ? 'lanc-col-num' : 'lanc-col-extra-text');
                         return UI.td(
-                            makeInput(it.id, k, dispVal, isNum ? 'number' : 'text', inpCls, navPrefix + k, {
+                            makeInput(it.id, k, dispVal, maskT, inpCls, navPrefix + k, {
                                 'data-extra': '1',
                                 'data-col-type': col.type || 'text',
-                                placeholder: isNum ? '0,00' : '—'
+                                'data-allow-empty': '1',
+                                placeholder: col.type === 'currency' ? 'R$ 0,00' : (col.type === 'percent' ? '0,00%' : (isNum ? '0,00' : '—'))
                             }),
                             tdCls
                         );
