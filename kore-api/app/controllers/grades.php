@@ -31,6 +31,7 @@ class Grades extends Controller
             }
 
             $grade['blocos_padrao'] = $this->decodeBlocos($grade['blocos_padrao'] ?? null);
+            $grade['colunas_config'] = $this->decodeColunasConfig($grade['colunas_config'] ?? null);
             $itensRaw = Model::query(
                 "SELECT * FROM producao_grade_itens WHERE grade_id = ? ORDER BY categoria ASC, ordem ASC, id ASC",
                 [$gradeId]
@@ -103,6 +104,7 @@ class Grades extends Controller
             $gid = (int) $g['id'];
             $st = $statsByGrade[$gid] ?? ['total_itens' => 0, 'total_folhas' => 0, 'total_hab' => 0, 'total_inf' => 0, 'orcado_total' => 0.0];
             $g['blocos_padrao'] = $this->decodeBlocos($g['blocos_padrao'] ?? null);
+            $g['colunas_config'] = $this->decodeColunasConfig($g['colunas_config'] ?? null);
             $g['total_itens'] = $st['total_itens'];
             $g['total_folhas'] = $st['total_folhas'];
             $g['total_hab'] = $st['total_hab'];
@@ -320,6 +322,45 @@ class Grades extends Controller
     }
 
     /**
+     * Salva a configuração personalizada de colunas (nomes, ordem, visibilidade e colunas criadas)
+     * para as abas Habitação e Infra de uma Grade.
+     * Endpoint: POST /grades/colunas
+     */
+    public function post_colunas()
+    {
+        $data = $this->request->input();
+        $gradeId = (int) ($data['grade_id'] ?? 0);
+        $colunasConfig = $data['colunas_config'] ?? null;
+
+        if ($gradeId <= 0)
+        {
+            return $this->error('Informe a grade para salvar a configuração de colunas.', 422);
+        }
+
+        $grade = Model::query("SELECT id FROM producao_grades WHERE id = ? LIMIT 1", [$gradeId])->fetch(PDO::FETCH_ASSOC);
+        if (!$grade)
+        {
+            return $this->error('Grade não encontrada.', 404);
+        }
+
+        $json = $colunasConfig !== null ? json_encode($colunasConfig, JSON_UNESCAPED_UNICODE) : null;
+        Model::query(
+            "UPDATE producao_grades SET colunas_config = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [$json, $gradeId]
+        );
+        // Propaga a nova configuração visual de colunas para obras vinculadas a esta grade
+        Model::query(
+            "UPDATE obras SET colunas_config = ? WHERE grade_id = ?",
+            [$json, $gradeId]
+        );
+
+        return $this->json([
+            'message' => 'Configuração de colunas salva com sucesso!',
+            'colunas_config' => $colunasConfig
+        ]);
+    }
+
+    /**
      * Adiciona um novo item (grupo ou tarefa) a uma Grade.
      * Endpoint: POST /grades/item
      */
@@ -443,7 +484,7 @@ class Grades extends Controller
                 "UPDATE producao_grade_itens
                  SET codigo = ?, codigo_composicao = ?, nome = ?, unidade = ?,
                      quantidade_total = ?, quantidade_revisada = ?, qtd_divisao = ?, qtd_por_apto_real = ?,
-                     valor_orcado = ?, updated_at = CURRENT_TIMESTAMP
+                     valor_orcado = ?, dados_extras_json = ?, updated_at = CURRENT_TIMESTAMP
                  WHERE id = ? AND grade_id = ?"
             );
 
@@ -464,6 +505,9 @@ class Grades extends Controller
                     ? max(0.0, round((float) $it['qtd_por_apto_real'], 4))
                     : round($qtdTotal / $qtdDiv, 4);
                 $orcado = $this->parseMoney($it['valor_orcado'] ?? 0);
+                $extras = (isset($it['dados_extras']) && is_array($it['dados_extras']))
+                    ? json_encode($it['dados_extras'], JSON_UNESCAPED_UNICODE)
+                    : null;
 
                 $stmt->execute([
                     trim((string) ($it['codigo'] ?? '')),
@@ -475,6 +519,7 @@ class Grades extends Controller
                     $qtdDiv,
                     $qtdReal,
                     $orcado,
+                    $extras,
                     $id,
                     $gradeId
                 ]);
@@ -558,10 +603,10 @@ class Grades extends Controller
             $pdo->beginTransaction();
 
             $stmtG = $pdo->prepare(
-                "INSERT INTO producao_grades (nome, tipo_empreendimento, descricao, blocos_padrao, ativo)
-                 VALUES (?, ?, ?, ?, 1)"
+                "INSERT INTO producao_grades (nome, tipo_empreendimento, descricao, blocos_padrao, colunas_config, ativo)
+                 VALUES (?, ?, ?, ?, ?, 1)"
             );
-            $stmtG->execute([$novoNome, $novoTipo, $orig['descricao'] ?? '', $orig['blocos_padrao'] ?? '["BL 1"]']);
+            $stmtG->execute([$novoNome, $novoTipo, $orig['descricao'] ?? '', $orig['blocos_padrao'] ?? '["BL 1"]', $orig['colunas_config'] ?? null]);
             $newGradeId = (int) $pdo->lastInsertId();
 
             $itens = Model::query(
@@ -573,8 +618,9 @@ class Grades extends Controller
             $stmtIt = $pdo->prepare(
                 "INSERT INTO producao_grade_itens (
                     grade_id, categoria, parent_id, codigo, codigo_composicao, nome, unidade,
-                    quantidade_total, qtd_divisao, qtd_por_apto_real, valor_orcado, ordem, observacoes
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    quantidade_total, quantidade_revisada, qtd_divisao, qtd_por_apto_real, valor_orcado,
+                    dados_extras_json, ordem, observacoes
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
 
             $oldToNew = [];
@@ -583,8 +629,9 @@ class Grades extends Controller
                 $newParent = ($it['parent_id'] && isset($oldToNew[(int) $it['parent_id']])) ? $oldToNew[(int) $it['parent_id']] : null;
                 $stmtIt->execute([
                     $newGradeId, $it['categoria'], $newParent, $it['codigo'], $it['codigo_composicao'],
-                    $it['nome'], $it['unidade'], $it['quantidade_total'], $it['qtd_divisao'],
-                    $it['qtd_por_apto_real'], $it['valor_orcado'], $it['ordem'], $it['observacoes']
+                    $it['nome'], $it['unidade'], $it['quantidade_total'], $it['quantidade_revisada'] ?? null,
+                    $it['qtd_divisao'], $it['qtd_por_apto_real'], $it['valor_orcado'],
+                    $it['dados_extras_json'] ?? null, $it['ordem'], $it['observacoes']
                 ]);
                 $oldToNew[(int) $it['id']] = (int) $pdo->lastInsertId();
             }
@@ -635,17 +682,18 @@ class Grades extends Controller
             $pdo->beginTransaction();
 
             $stmtG = $pdo->prepare(
-                "INSERT INTO producao_grades (nome, tipo_empreendimento, descricao, blocos_padrao, ativo)
-                 VALUES (?, ?, ?, ?, 1)"
+                "INSERT INTO producao_grades (nome, tipo_empreendimento, descricao, blocos_padrao, colunas_config, ativo)
+                 VALUES (?, ?, ?, ?, ?, 1)"
             );
-            $stmtG->execute([$nome, $tipo, $desc, $blocosJson]);
+            $stmtG->execute([$nome, $tipo, $desc, $blocosJson, $obra['colunas_config'] ?? null]);
             $newGradeId = (int) $pdo->lastInsertId();
 
             $stmtIt = $pdo->prepare(
                 "INSERT INTO producao_grade_itens (
                     grade_id, categoria, parent_id, codigo, codigo_composicao, nome, unidade,
-                    quantidade_total, qtd_divisao, qtd_por_apto_real, valor_orcado, ordem, observacoes
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    quantidade_total, quantidade_revisada, qtd_divisao, qtd_por_apto_real, valor_orcado,
+                    dados_extras_json, ordem, observacoes
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
 
             $oldToNew = [];
@@ -654,8 +702,9 @@ class Grades extends Controller
                 $newParent = ($it['parent_id'] && isset($oldToNew[(int) $it['parent_id']])) ? $oldToNew[(int) $it['parent_id']] : null;
                 $stmtIt->execute([
                     $newGradeId, $it['categoria'], $newParent, $it['codigo'] ?? '', $it['codigo_composicao'] ?? '',
-                    $it['nome'], $it['unidade'] ?? '', $it['quantidade_total'] ?? 0, $it['qtd_divisao'] ?? 1,
-                    $it['qtd_por_apto_real'], $it['valor_orcado'] ?? 0, (int) ($it['ordem'] ?? 0), $it['observacoes'] ?? ''
+                    $it['nome'], $it['unidade'] ?? '', $it['quantidade_total'] ?? 0, $it['quantidade_revisada'] ?? null,
+                    $it['qtd_divisao'] ?? 1, $it['qtd_por_apto_real'], $it['valor_orcado'] ?? 0,
+                    $it['dados_extras_json'] ?? null, (int) ($it['ordem'] ?? 0), $it['observacoes'] ?? ''
                 ]);
                 $oldToNew[(int) $it['id']] = (int) $pdo->lastInsertId();
             }
@@ -819,17 +868,19 @@ class Grades extends Controller
                 $pdo->prepare("DELETE FROM producao_nos WHERE obra_id = ?")->execute([$obraId]);
             }
 
-            // Vincula a obra à grade e aplica os blocos padrão da grade
+            // Vincula a obra à grade e aplica os blocos padrão e colunas personalizadas da grade
             $blocosPadrao = $grade['blocos_padrao'] ?: '["BL 1"]';
-            $pdo->prepare("UPDATE obras SET grade_id = ?, blocos_config = ? WHERE id = ?")
-                ->execute([$gradeId, $blocosPadrao, $obraId]);
+            $colunasPadrao = $grade['colunas_config'] ?? null;
+            $pdo->prepare("UPDATE obras SET grade_id = ?, blocos_config = ?, colunas_config = ? WHERE id = ?")
+                ->execute([$gradeId, $blocosPadrao, $colunasPadrao, $obraId]);
 
             $stmtIns = $pdo->prepare(
                 "INSERT INTO producao_nos (
                     obra_id, categoria, parent_id, codigo, codigo_composicao, nome, unidade,
                     status, progresso, valor_orcado, valor_medido_acumulado, valor_medido_mes,
-                    quantidade_total, quantidade_revisada, qtd_divisao, qtd_por_apto_real, competencia, ordem, observacoes
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, 'nao_iniciado', 0.00, ?, 0.00, 0.00, ?, ?, ?, ?, ?, ?, ?)"
+                    quantidade_total, quantidade_revisada, qtd_divisao, qtd_por_apto_real,
+                    dados_extras_json, competencia, ordem, observacoes
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, 'nao_iniciado', 0.00, ?, 0.00, 0.00, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
 
             $compAtual = date('Y-m');
@@ -854,6 +905,7 @@ class Grades extends Controller
                     $qtdRev,
                     max(0.0001, (float) ($it['qtd_divisao'] ?? 1)),
                     $isParent ? null : $it['qtd_por_apto_real'],
+                    $it['dados_extras_json'] ?? null,
                     $compAtual,
                     (int) ($it['ordem'] ?? 0),
                     $it['observacoes'] ?? ''
@@ -907,6 +959,8 @@ class Grades extends Controller
                 $r['is_parent'] = $isParent;
                 $r['qtd_por_apto_prev'] = $prev;
                 $r['qtd_por_apto_real'] = $real;
+                $extras = (!empty($r['dados_extras_json'])) ? json_decode((string) $r['dados_extras_json'], true) : [];
+                $r['dados_extras'] = is_array($extras) ? $extras : [];
                 $result[] = $r;
 
                 if ($isParent)
@@ -931,6 +985,19 @@ class Grades extends Controller
             }
         }
         return ['BL 1'];
+    }
+
+    private function decodeColunasConfig(?string $raw)
+    {
+        if ($raw)
+        {
+            $d = json_decode($raw, true);
+            if (is_array($d))
+            {
+                return $d;
+            }
+        }
+        return null;
     }
 
     private function normalizeBlocos($input): array

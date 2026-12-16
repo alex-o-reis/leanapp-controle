@@ -109,8 +109,13 @@ class Lancamentos extends Controller
             $competencia = date('Y-m');
         }
 
-        $obra = Model::query("SELECT id, nome, blocos_config FROM obras WHERE id = ? LIMIT 1", [$obraId])->fetch(PDO::FETCH_ASSOC);
+        $obra = Model::query("SELECT id, nome, blocos_config, colunas_config FROM obras WHERE id = ? LIMIT 1", [$obraId])->fetch(PDO::FETCH_ASSOC);
         $blocos = $this->decodeBlocos($obra['blocos_config'] ?? null);
+        $colunasConfig = !empty($obra['colunas_config']) ? json_decode((string) $obra['colunas_config'], true) : null;
+        if (!is_array($colunasConfig))
+        {
+            $colunasConfig = null;
+        }
 
         $nos = Model::query(
             "SELECT * FROM producao_nos WHERE obra_id = ? ORDER BY categoria ASC, ordem ASC, id ASC",
@@ -233,6 +238,9 @@ class Lancamentos extends Controller
                     }
                 }
 
+                $extras = !empty($n['dados_extras_json']) ? json_decode((string) $n['dados_extras_json'], true) : [];
+                if (!is_array($extras)) { $extras = []; }
+
                 $grade[] = [
                     'no_id' => $nid,
                     'parent_id' => $n['parent_id'] !== null ? (int) $n['parent_id'] : null,
@@ -253,6 +261,7 @@ class Lancamentos extends Controller
                     'qtd_por_apto_prev' => round($qtdPrev, 4),
                     'qtd_por_apto_real' => round($qtdReal, 4),
                     'valor_orcado' => round($orcado, 2),
+                    'dados_extras' => $extras,
                     'blocos_anterior' => $bAnt,
                     'blocos_mes' => $bMes,
                     'total_aptos_anterior' => round($aptosAnterior[$nid] ?? 0.0, 4),
@@ -281,6 +290,7 @@ class Lancamentos extends Controller
             'obra_id' => $obraId,
             'competencia' => $competencia,
             'blocos' => $blocos,
+            'colunas_config' => $colunasConfig,
             'itens' => $grade
         ]);
     }
@@ -548,7 +558,7 @@ class Lancamentos extends Controller
         $pdo = Model::getPdo();
         $nosMap = [];
         $rowsNos = Model::query(
-            "SELECT id, categoria, valor_orcado, quantidade_total, quantidade_revisada, qtd_divisao, qtd_por_apto_real FROM producao_nos WHERE obra_id = ?",
+            "SELECT id, categoria, valor_orcado, quantidade_total, quantidade_revisada, qtd_divisao, qtd_por_apto_real, dados_extras_json FROM producao_nos WHERE obra_id = ?",
             [$obraId]
         )->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rowsNos as $r)
@@ -567,7 +577,7 @@ class Lancamentos extends Controller
             $stmtFind = $pdo->prepare("SELECT id FROM producao_lancamentos WHERE obra_id = ? AND no_id = ? AND competencia = ? LIMIT 1");
             $stmtUpdNo = $pdo->prepare(
                 "UPDATE producao_nos
-                 SET quantidade_total = ?, quantidade_revisada = ?, qtd_divisao = ?, qtd_por_apto_real = ?, updated_at = CURRENT_TIMESTAMP
+                 SET quantidade_total = ?, quantidade_revisada = ?, qtd_divisao = ?, qtd_por_apto_real = ?, dados_extras_json = ?, updated_at = CURRENT_TIMESTAMP
                  WHERE id = ?"
             );
             $stmtIns = $pdo->prepare(
@@ -611,15 +621,20 @@ class Lancamentos extends Controller
                     ? max(0.0, round((float) $item['qtd_por_apto_real'], 4))
                     : ($noAtual['qtd_por_apto_real'] !== null ? (float) $noAtual['qtd_por_apto_real'] : round($qtdPrev, 4));
 
-                // Atualiza parâmetros físicos da atividade quando editados na grade
+                $extrasJson = array_key_exists('dados_extras', $item)
+                    ? (is_array($item['dados_extras']) ? json_encode($item['dados_extras'], JSON_UNESCAPED_UNICODE) : null)
+                    : ($noAtual['dados_extras_json'] ?? null);
+
+                // Atualiza parâmetros físicos e colunas personalizadas da atividade quando editados na grade
                 if (
                     array_key_exists('quantidade_total', $item) ||
                     array_key_exists('quantidade_revisada', $item) ||
                     array_key_exists('qtd_divisao', $item) ||
-                    array_key_exists('qtd_por_apto_real', $item)
+                    array_key_exists('qtd_por_apto_real', $item) ||
+                    array_key_exists('dados_extras', $item)
                 )
                 {
-                    $stmtUpdNo->execute([$qtdTotal, $qtdRev, $qtdDiv, $qtdReal, $noId]);
+                    $stmtUpdNo->execute([$qtdTotal, $qtdRev, $qtdDiv, $qtdReal, $extrasJson, $noId]);
                 }
 
                 // Processa lançamento: Infra usa quantidade mensal direta; Habitação usa blocos (BL 1, BL 2...)

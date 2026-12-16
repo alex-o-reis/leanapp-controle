@@ -1904,6 +1904,8 @@ select.form-select::picker-icon,
     padding: 0.35rem 0.4rem !important;
     vertical-align: middle;
     white-space: normal !important;
+    word-break: keep-all;
+    overflow-wrap: normal;
     line-height: 1.15;
 }
 
@@ -2003,8 +2005,7 @@ select.form-select::picker-icon,
 .lanc-col-num,
 .lanc-col-bloco
 {
-    width: 82px;
-    min-width: 74px;
+    min-width: 96px;
     white-space: nowrap;
 }
 
@@ -2056,6 +2057,11 @@ select.form-select::picker-icon,
 .grade-sheet-table .lanc-col-desc
 {
     min-width: 190px;
+}
+
+.lanc-col-extra-text
+{
+    min-width: 120px;
 }
 
 .lanc-sheet-input:hover

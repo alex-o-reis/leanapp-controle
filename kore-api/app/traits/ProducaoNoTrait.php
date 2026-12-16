@@ -28,4 +28,5 @@ trait ProducaoNoTrait
     public $QTD_DIVISAO = 1.0000;
     public $QTD_POR_APTO_REAL;
     public $QUANTIDADE_REVISADA;
+    public $DADOS_EXTRAS_JSON;
 }

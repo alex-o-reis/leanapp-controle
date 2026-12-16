@@ -23,4 +23,5 @@ trait ProducaoGradeItenTrait
     public $CREATED_AT;
     public $UPDATED_AT;
     public $QUANTIDADE_REVISADA;
+    public $DADOS_EXTRAS_JSON;
 }

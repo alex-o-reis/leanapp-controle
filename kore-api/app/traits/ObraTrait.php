@@ -17,4 +17,5 @@ trait ObraTrait
     public $UPDATED_AT;
     public $BLOCOS_CONFIG;
     public $GRADE_ID;
+    public $COLUNAS_CONFIG;
 }

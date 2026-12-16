@@ -916,6 +916,7 @@ class AppDemoStore
                             qtd_por_apto_prev: Math.round(qtdPrev * 10000) / 10000,
                             qtd_por_apto_real: Math.round(qtdReal * 10000) / 10000,
                             valor_orcado: Number(n.valor_orcado || 0),
+                            dados_extras: (n.dados_extras && typeof n.dados_extras === 'object') ? n.dados_extras : {},
                             blocos_anterior: bAnt,
                             blocos_mes: bMes,
                             total_aptos_anterior: Math.round(aptAnt * 10000) / 10000,
@@ -939,7 +940,7 @@ class AppDemoStore
                 };
 
                 walk(0, 0);
-                return { obra_id: obraId, competencia: comp, blocos: blocos, itens: itens };
+                return { obra_id: obraId, competencia: comp, blocos: blocos, colunas_config: (obra && obra.colunas_config) || null, itens: itens };
             }
 
             if (m === 'POST' && subAction === 'blocos')
@@ -1084,6 +1085,7 @@ class AppDemoStore
                     if (it.quantidade_revisada !== undefined) { no.quantidade_revisada = (it.quantidade_revisada !== null && it.quantidade_revisada !== '' && Number(it.quantidade_revisada) > 0) ? Number(it.quantidade_revisada) : null; }
                     if (it.qtd_divisao !== undefined) { no.qtd_divisao = Math.max(0.0001, Number(it.qtd_divisao || 1)); }
                     if (it.qtd_por_apto_real !== undefined) { no.qtd_por_apto_real = Math.max(0, Number(it.qtd_por_apto_real || 0)); }
+                    if (it.dados_extras && typeof it.dados_extras === 'object') { no.dados_extras = Object.assign({}, it.dados_extras); }
 
                     let qtdTotal = Number(no.quantidade_total || 0);
                     let qtdRev = (no.quantidade_revisada !== undefined && no.quantidade_revisada !== null && Number(no.quantidade_revisada) > 0) ? Number(no.quantidade_revisada) : 0;
@@ -1296,6 +1298,19 @@ class AppDemoStore
                     });
                 });
             }
+            if (m === 'POST' && subAction === 'colunas')
+            {
+                let gid = Number((data && data.grade_id) || 0);
+                let g = (db.producao_grades || []).find(function(x) { return Number(x.id) === gid; });
+                if (!g) { throw new Error('Grade não encontrada.'); }
+                g.colunas_config = (data && data.colunas_config) ? data.colunas_config : null;
+                (db.obras || []).forEach(function(o)
+                {
+                    if (Number(o.grade_id) === gid) { o.colunas_config = g.colunas_config; }
+                });
+                AppDemoStore.saveDb(db);
+                return { message: 'Configuração de colunas salva com sucesso!', colunas_config: g.colunas_config };
+            }
             if (m === 'POST' && subAction === 'itens_lote')
             {
                 let gid = Number((data && data.grade_id) || 0);
@@ -1317,7 +1332,8 @@ class AppDemoStore
                         quantidade_revisada: rev,
                         qtd_divisao: d,
                         qtd_por_apto_real: it.qtd_por_apto_real !== undefined ? Number(it.qtd_por_apto_real) : Math.round((q / d) * 10000) / 10000,
-                        valor_orcado: Math.max(0, Number(it.valor_orcado || 0))
+                        valor_orcado: Math.max(0, Number(it.valor_orcado || 0)),
+                        dados_extras: (it.dados_extras && typeof it.dados_extras === 'object') ? it.dados_extras : (db.producao_grade_itens[idx].dados_extras || {})
                     });
                     salvos++;
                 });
@@ -1488,6 +1504,7 @@ class AppDemoStore
                 }
                 o.grade_id = gid;
                 o.blocos_config = Array.isArray(g.blocos_padrao) ? g.blocos_padrao.slice() : ['BL 1'];
+                o.colunas_config = g.colunas_config || null;
                 let oldToNew = {};
                 ord.forEach(function(it)
                 {
@@ -1502,8 +1519,10 @@ class AppDemoStore
                         valor_orcado: it.is_parent ? 0 : Number(it.valor_orcado || 0),
                         valor_medido_acumulado: 0, valor_medido_mes: 0,
                         quantidade_total: it.is_parent ? 0 : Number(it.quantidade_total || 0),
+                        quantidade_revisada: (!it.is_parent && it.quantidade_revisada !== undefined && it.quantidade_revisada !== null && Number(it.quantidade_revisada) > 0) ? Number(it.quantidade_revisada) : null,
                         qtd_divisao: Math.max(0.0001, Number(it.qtd_divisao || 1)),
                         qtd_por_apto_real: it.is_parent ? null : Number(it.qtd_por_apto_real || 0),
+                        dados_extras: (it.dados_extras && typeof it.dados_extras === 'object') ? Object.assign({}, it.dados_extras) : {},
                         competencia: '2026-12', ordem: Number(it.ordem || 0), observacoes: it.observacoes || ''
                     });
                 });

@@ -24,9 +24,96 @@ class ProducaoGradesView extends View
         this.filtroBuscaItens = '';
         this.filtroTipoGrade = '';
         this.importPreview = null;
+        this.colunasModalCat = 'habitacao';
+        this.colunasDraft = null;
 
         this.renderShell();
         this.carregarInicial();
+    }
+
+    /**
+     * Retorna a definição padrão de colunas para cada aba da Grade (Habitação ou Infra).
+     */
+    static getDefaultColunas(catKey)
+    {
+        if (catKey === 'infra')
+        {
+            return [
+                { key: 'codigo', label: 'ITEM', type: 'text', system: true, visible: true, required: true },
+                { key: 'codigo_composicao', label: 'COMP.', type: 'text', system: true, visible: true, required: false },
+                { key: 'nome', label: 'DESCRIÇÃO DA TAREFA', type: 'text', system: true, visible: true, required: true },
+                { key: 'unidade', label: 'UND.', type: 'text', system: true, visible: true, required: false },
+                { key: 'quantidade_total', label: 'QUANT. TOTAL INICIAL', type: 'number', system: true, visible: true, required: false },
+                { key: 'quantidade_revisada', label: 'QUANT. TOTAL REVISADA', type: 'number', system: true, visible: true, required: false },
+                { key: 'valor_orcado', label: 'ORÇADO (R$)', type: 'currency', system: true, visible: true, required: false }
+            ];
+        }
+        return [
+            { key: 'codigo', label: 'ITEM', type: 'text', system: true, visible: true, required: true },
+            { key: 'codigo_composicao', label: 'COMP.', type: 'text', system: true, visible: true, required: false },
+            { key: 'nome', label: 'DESCRIÇÃO DA TAREFA', type: 'text', system: true, visible: true, required: true },
+            { key: 'unidade', label: 'UND.', type: 'text', system: true, visible: true, required: false },
+            { key: 'quantidade_total', label: 'QUANT. TOTAL', type: 'number', system: true, visible: true, required: false },
+            { key: 'qtd_por_apto_prev', label: 'PREV.', type: 'computed', system: true, visible: true, required: false },
+            { key: 'qtd_por_apto_real', label: 'REAL', type: 'number', system: true, visible: true, required: false },
+            { key: 'qtd_divisao', label: 'QTDE DIVISÃO', type: 'number', system: true, visible: true, required: false },
+            { key: 'valor_orcado', label: 'ORÇADO (R$)', type: 'currency', system: true, visible: true, required: false }
+        ];
+    }
+
+    /**
+     * Mescla e normaliza a configuração salva de colunas com os padrões do sistema.
+     */
+    static resolveColunas(colunasConfig, catKey)
+    {
+        let defaults = ProducaoGradesView.getDefaultColunas(catKey);
+        let defaultMap = {};
+        defaults.forEach(function(d) { defaultMap[d.key] = d; });
+
+        let raw = (colunasConfig && Array.isArray(colunasConfig[catKey]) && colunasConfig[catKey].length)
+            ? colunasConfig[catKey]
+            : null;
+
+        if (!raw)
+        {
+            return defaults.map(function(d) { return Object.assign({}, d); });
+        }
+
+        let result = [];
+        let seen = {};
+        raw.forEach(function(c)
+        {
+            if (!c || !c.key) { return; }
+            let k = String(c.key);
+            if (seen[k]) { return; }
+            seen[k] = true;
+            let def = defaultMap[k] || null;
+            let isReq = def ? !!def.required : false;
+            result.push({
+                key: k,
+                label: String(c.label || (def ? def.label : k)).trim() || (def ? def.label : k),
+                type: def ? def.type : (['text', 'number', 'currency', 'percent'].indexOf(c.type) !== -1 ? c.type : 'text'),
+                system: !!def,
+                visible: isReq ? true : (c.visible !== false),
+                required: isReq
+            });
+        });
+
+        defaults.forEach(function(d)
+        {
+            if (!seen[d.key])
+            {
+                result.push(Object.assign({}, d, { visible: !!d.required }));
+            }
+        });
+
+        return result;
+    }
+
+    getColunasAtuais(catKey)
+    {
+        let cfg = this.gradeDetalhes ? this.gradeDetalhes.colunas_config : null;
+        return ProducaoGradesView.resolveColunas(cfg, catKey);
     }
 
     formatQty(val)
@@ -284,8 +371,42 @@ class ProducaoGradesView extends View
         let modalTiposFooter = UI.button('btn-modal-tipos-fechar', 'Fechar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' });
         let modalTipos = UI.modal('modal-tipos-empreendimento', 'Tipos de Empreendimento', modalTiposBody, modalTiposFooter);
 
+        // Modal 7: Configurar / Renomear / Reordenar / Criar Colunas da Grade
+        let modalColunasBody =
+            UI.div('d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3',
+                UI.div(
+                    'producao-scope-segmented',
+                    UI.element('button', { type: 'button', class: 'producao-scope-btn btn-gcol-aba is-active', 'data-cat': 'habitacao' }, 'Habitação') +
+                    UI.element('button', { type: 'button', class: 'producao-scope-btn btn-gcol-aba', 'data-cat': 'infra' }, 'Infra')
+                ) +
+                UI.small('Renomeie, reordene, oculte ou crie novas colunas para esta aba da grade.', 'text-muted')
+            ) +
+            UI.div('mb-3', '', { id: 'grade-colunas-lista' }) +
+            UI.div(
+                'p-3 bg-light border rounded-3',
+                UI.div('small fw-semibold text-dark mb-2', UI.icon('bi-plus-circle', 'me-1 text-primary') + 'Criar Nova Coluna Personalizada') +
+                UI.div(
+                    'row g-2 align-items-end',
+                    UI.col(6, UI.input('text', 'gcol-nova-label', false, 'Título da Coluna', '', false, 'form-control-sm')) +
+                    UI.col(4, r.nativeSelect('gcol-nova-tipo', 'Tipo de Dado', [
+                        { value: 'text', text: 'Texto' },
+                        { value: 'number', text: 'Número (0,00)' },
+                        { value: 'currency', text: 'Moeda (R$)' },
+                        { value: 'percent', text: 'Percentual (%)' }
+                    ], false, 'form-select-sm')) +
+                    UI.col(2, UI.div('mb-3 d-grid', UI.button('btn-gcol-adicionar', UI.icon('bi-plus-lg', 'me-1') + 'Criar', 'btn-success btn-sm')))
+                )
+            );
+
+        let modalColunasFooter =
+            UI.button('btn-gcol-restaurar', UI.icon('bi-arrow-counterclockwise', 'me-1') + 'Restaurar Padrão', 'btn-outline-warning btn-sm me-auto') +
+            UI.button('btn-gcol-cancel', 'Cancelar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' }) +
+            UI.button('btn-gcol-salvar', UI.icon('bi-check2-circle', 'me-1') + 'Salvar Colunas', 'btn-primary');
+
+        let modalColunas = UI.modal('modal-grade-colunas', 'Personalizar Colunas da Grade', modalColunasBody, modalColunasFooter, 'modal-lg');
+
         jQuery('.conteudo-interno').html(
-            header + kpiRow + workspace + modalGrade + modalItem + modalAplicar + modalCapturar + modalImport + modalTipos
+            header + kpiRow + workspace + modalGrade + modalItem + modalAplicar + modalCapturar + modalImport + modalTipos + modalColunas
         );
         this.bindEvents();
     }
@@ -500,7 +621,22 @@ class ProducaoGradesView extends View
             let patch = {};
             let raw = $el.val();
 
-            if (field === 'codigo' || field === 'codigo_composicao' || field === 'nome' || field === 'unidade')
+            if ($el.attr('data-extra') === '1')
+            {
+                let colType = String($el.attr('data-col-type') || 'text');
+                let nextExtras = Object.assign({}, est.dados_extras || {});
+                if (colType === 'text')
+                {
+                    nextExtras[field] = String(raw || '');
+                }
+                else
+                {
+                    let str = String(raw || '').trim();
+                    nextExtras[field] = str === '' ? '' : Number(str);
+                }
+                patch.dados_extras = nextExtras;
+            }
+            else if (field === 'codigo' || field === 'codigo_composicao' || field === 'nome' || field === 'unidade')
             {
                 patch[field] = field === 'unidade' ? String(raw || '').toUpperCase() : String(raw || '');
             }
@@ -562,6 +698,130 @@ class ProducaoGradesView extends View
             self.alteracoesGrade = {};
             self.renderDetalhesGrade();
             AppApi.toast('Alterações não salvas descartadas.', 'info');
+        });
+
+        // Personalizar Colunas da Grade (Renomear, Reordenar, Ocultar, Criar)
+        jQuery(document).on('click.producaoGradesView', '#btn-grade-config-colunas', function()
+        {
+            if (!self.gradeDetalhes) { return; }
+            self.abrirModalColunas();
+        });
+
+        jQuery(document).on('click.producaoGradesView', '.btn-gcol-aba', function()
+        {
+            self.colunasModalCat = String(jQuery(this).attr('data-cat') || 'habitacao');
+            jQuery('.btn-gcol-aba').removeClass('is-active');
+            jQuery(this).addClass('is-active');
+            self.renderListaColunasModal();
+        });
+
+        jQuery(document).on('change.producaoGradesView', '.gcol-check-visible', function()
+        {
+            let idx = Number(jQuery(this).attr('data-idx'));
+            let list = self.colunasDraft && self.colunasDraft[self.colunasModalCat];
+            if (list && list[idx] && !list[idx].required)
+            {
+                list[idx].visible = jQuery(this).is(':checked');
+            }
+        });
+
+        jQuery(document).on('input.producaoGradesView', '.gcol-input-label', function()
+        {
+            let idx = Number(jQuery(this).attr('data-idx'));
+            let list = self.colunasDraft && self.colunasDraft[self.colunasModalCat];
+            if (list && list[idx])
+            {
+                list[idx].label = String(jQuery(this).val() || '');
+            }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '.btn-gcol-up', function()
+        {
+            let idx = Number(jQuery(this).attr('data-idx'));
+            let list = self.colunasDraft && self.colunasDraft[self.colunasModalCat];
+            if (list && idx > 0 && idx < list.length)
+            {
+                let tmp = list[idx - 1];
+                list[idx - 1] = list[idx];
+                list[idx] = tmp;
+                self.renderListaColunasModal();
+            }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '.btn-gcol-down', function()
+        {
+            let idx = Number(jQuery(this).attr('data-idx'));
+            let list = self.colunasDraft && self.colunasDraft[self.colunasModalCat];
+            if (list && idx >= 0 && idx < list.length - 1)
+            {
+                let tmp = list[idx + 1];
+                list[idx + 1] = list[idx];
+                list[idx] = tmp;
+                self.renderListaColunasModal();
+            }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '.btn-gcol-del', function()
+        {
+            let idx = Number(jQuery(this).attr('data-idx'));
+            let list = self.colunasDraft && self.colunasDraft[self.colunasModalCat];
+            if (list && list[idx] && !list[idx].system)
+            {
+                list.splice(idx, 1);
+                self.renderListaColunasModal();
+            }
+        });
+
+        jQuery(document).on('keydown.producaoGradesView', '#gcol-nova-label', function(e)
+        {
+            if (e.key === 'Enter')
+            {
+                e.preventDefault();
+                jQuery('#btn-gcol-adicionar').trigger('click');
+            }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '#btn-gcol-adicionar', function()
+        {
+            let label = String(jQuery('#gcol-nova-label').val() || '').trim();
+            let tipo = String(jQuery('#gcol-nova-tipo').val() || 'text');
+            if (!label)
+            {
+                AppApi.toast('Informe o título da nova coluna.', 'warning');
+                jQuery('#gcol-nova-label').trigger('focus');
+                return;
+            }
+            let slug = label.toLowerCase()
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').substring(0, 24) || 'col';
+            let key = 'extra_' + slug + '_' + String(Date.now()).slice(-4);
+            let list = self.colunasDraft && self.colunasDraft[self.colunasModalCat];
+            if (list)
+            {
+                list.push({
+                    key: key,
+                    label: label.toUpperCase(),
+                    type: tipo,
+                    system: false,
+                    visible: true,
+                    required: false
+                });
+                jQuery('#gcol-nova-label').val('').trigger('focus');
+                self.renderListaColunasModal();
+            }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '#btn-gcol-restaurar', function()
+        {
+            if (!self.colunasDraft) { return; }
+            self.colunasDraft[self.colunasModalCat] = ProducaoGradesView.getDefaultColunas(self.colunasModalCat);
+            self.renderListaColunasModal();
+            AppApi.toast('Colunas padrão restauradas para ' + (self.colunasModalCat === 'infra' ? 'Infra' : 'Habitação') + '. Clique em Salvar Colunas para aplicar.', 'info');
+        });
+
+        jQuery(document).on('click.producaoGradesView', '#btn-gcol-salvar', async function()
+        {
+            await self.salvarColunasGrade();
         });
 
         // Adicionar / Editar / Excluir item da Grade
@@ -939,6 +1199,9 @@ class ProducaoGradesView extends View
         let prev = qtdTotal / qtdDiv;
         let real = (alt && alt.qtd_por_apto_real !== undefined) ? Number(alt.qtd_por_apto_real) : Number(it.qtd_por_apto_real !== undefined && it.qtd_por_apto_real !== null ? it.qtd_por_apto_real : prev);
 
+        let extrasOrig = (it.dados_extras && typeof it.dados_extras === 'object') ? it.dados_extras : {};
+        let extrasAlt = (alt && alt.dados_extras && typeof alt.dados_extras === 'object') ? alt.dados_extras : null;
+
         return {
             id: Number(it.id),
             codigo: (alt && alt.codigo !== undefined) ? alt.codigo : (it.codigo || ''),
@@ -950,7 +1213,8 @@ class ProducaoGradesView extends View
             qtd_divisao: qtdDiv,
             qtd_por_apto_prev: prev,
             qtd_por_apto_real: real,
-            valor_orcado: (alt && alt.valor_orcado !== undefined) ? Number(alt.valor_orcado) : Number(it.valor_orcado || 0)
+            valor_orcado: (alt && alt.valor_orcado !== undefined) ? Number(alt.valor_orcado) : Number(it.valor_orcado || 0),
+            dados_extras: Object.assign({}, extrasOrig, extrasAlt || {})
         };
     }
 
@@ -1055,12 +1319,62 @@ class ProducaoGradesView extends View
             return UI.element('input', attrs);
         };
 
-        // Construtor da tabela editável inline de HABITAÇÃO
-        let buildTableHabitacao = function(listaHab)
+        // Construtor dinâmico de tabela editável inline (respeita nomes, ordem, visibilidade e colunas criadas)
+        let buildDynamicTable = function(catKey, lista)
         {
-            let rows = !listaHab.length
-                ? UI.tr(UI.td(UI.div('text-center text-muted py-4', 'Nenhum item cadastrado em Habitação.'), '', { colspan: '10' }))
-                : listaHab.map(function(it)
+            let cols = self.getColunasAtuais(catKey).filter(function(c) { return c.visible !== false; });
+            let totalCols = cols.length + 1;
+            let navPrefix = catKey === 'infra' ? 'inf_' : 'hab_';
+
+            let idxPrev = cols.findIndex(function(c) { return c.key === 'qtd_por_apto_prev'; });
+            let idxReal = cols.findIndex(function(c) { return c.key === 'qtd_por_apto_real'; });
+            let groupPrevReal = (catKey === 'habitacao' && idxPrev >= 0 && idxReal === idxPrev + 1);
+
+            let colAlignClass = function(col)
+            {
+                if (col.key === 'codigo' || col.key === 'codigo_composicao' || col.key === 'unidade') { return 'text-center'; }
+                if (col.key === 'nome' || (!col.system && col.type === 'text')) { return 'text-start'; }
+                return 'text-end';
+            };
+
+            let theadHtml = '';
+            if (groupPrevReal)
+            {
+                let row1 = '';
+                for (let i = 0; i < cols.length; i++)
+                {
+                    let c = cols[i];
+                    if (i === idxPrev)
+                    {
+                        row1 += UI.th('QUANT. POR APTO', 'text-center', { colspan: '2' });
+                        i++; // pula idxReal
+                    }
+                    else
+                    {
+                        row1 += UI.th(AppApi.esc(c.label), colAlignClass(c), { rowspan: '2' });
+                    }
+                }
+                row1 += UI.th('AÇÕES', 'text-end', { rowspan: '2' });
+                let row2 =
+                    UI.th(AppApi.esc(cols[idxPrev].label), 'text-end') +
+                    UI.th(AppApi.esc(cols[idxReal].label), 'text-end');
+                theadHtml = UI.thead(UI.tr(row1) + UI.tr(row2));
+            }
+            else
+            {
+                let headerCells = cols.map(function(c)
+                {
+                    return UI.th(AppApi.esc(c.label), colAlignClass(c));
+                }).join('') + UI.th('AÇÕES', 'text-end');
+                theadHtml = UI.thead(UI.tr(headerCells));
+            }
+
+            let idxCod = cols.findIndex(function(c) { return c.key === 'codigo'; });
+            let idxNome = cols.findIndex(function(c) { return c.key === 'nome'; });
+
+            let rows = !lista.length
+                ? UI.tr(UI.td(UI.div('text-center text-muted py-4', 'Nenhum item cadastrado em ' + (catKey === 'infra' ? 'Infra.' : 'Habitação.')), '', { colspan: String(totalCols) }))
+                : lista.map(function(it)
                 {
                     let est = self.getEstadoItemGrade(it);
                     let isDirty = !!self.alteracoesGrade[String(it.id)];
@@ -1072,111 +1386,110 @@ class ProducaoGradesView extends View
                     if (it.is_parent)
                     {
                         let grpCls = it.nivel === 0 ? 'lanc-sheet-group-0' : (it.nivel === 1 ? 'lanc-sheet-group-1' : 'lanc-sheet-group-2');
-                        return UI.tr(
-                            UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text fw-bold', 'hab_codigo'), 'lanc-col-item') +
-                            UI.td('', 'lanc-col-comp') +
-                            UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text fw-bold text-uppercase', 'hab_nome'), '', { colspan: '7' }) +
-                            UI.td(actions, 'text-end'),
-                            grpCls + (isDirty ? ' lanc-row-dirty' : '')
-                        );
+                        let cells = '';
+                        if (idxCod >= 0 && idxNome > idxCod)
+                        {
+                            for (let i = 0; i < idxCod; i++)
+                            {
+                                cells += UI.td('');
+                            }
+                            cells += UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text fw-bold', navPrefix + 'codigo'), 'lanc-col-item');
+                            for (let i = idxCod + 1; i < idxNome; i++)
+                            {
+                                cells += UI.td('', cols[i].key === 'codigo_composicao' ? 'lanc-col-comp' : '');
+                            }
+                            let spanRest = cols.length - idxNome;
+                            cells += UI.td(
+                                makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text fw-bold text-uppercase', navPrefix + 'nome'),
+                                '',
+                                spanRest > 1 ? { colspan: String(spanRest) } : {}
+                            );
+                        }
+                        else
+                        {
+                            cells = cols.map(function(c)
+                            {
+                                if (c.key === 'codigo')
+                                {
+                                    return UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text fw-bold', navPrefix + 'codigo'), 'lanc-col-item');
+                                }
+                                if (c.key === 'nome')
+                                {
+                                    return UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text fw-bold text-uppercase', navPrefix + 'nome'), 'lanc-col-desc');
+                                }
+                                return UI.td('');
+                            }).join('');
+                        }
+                        return UI.tr(cells + UI.td(actions, 'text-end'), grpCls + (isDirty ? ' lanc-row-dirty' : ''));
                     }
 
-                    return UI.tr(
-                        UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text', 'hab_codigo'), 'lanc-col-item') +
-                        UI.td(makeInput(it.id, 'codigo_composicao', est.codigo_composicao, 'text', 'text-center', 'hab_comp'), 'lanc-col-comp') +
-                        UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text', 'hab_nome'), 'lanc-col-desc') +
-                        UI.td(makeInput(it.id, 'unidade', est.unidade, 'text', 'text-center', 'hab_und'), 'lanc-col-und') +
-                        UI.td(makeInput(it.id, 'quantidade_total', est.quantidade_total.toFixed(2), 'number', '', 'hab_qtd'), 'lanc-col-num') +
-                        UI.td(UI.span('grade-cell-prev producao-tabular text-muted', self.formatQty(est.qtd_por_apto_prev)), 'lanc-col-num text-end') +
-                        UI.td(makeInput(it.id, 'qtd_por_apto_real', est.qtd_por_apto_real.toFixed(2), 'number', 'fw-semibold', 'hab_real'), 'lanc-col-num') +
-                        UI.td(makeInput(it.id, 'qtd_divisao', est.qtd_divisao.toFixed(2), 'number', '', 'hab_div'), 'lanc-col-num') +
-                        UI.td(makeInput(it.id, 'valor_orcado', est.valor_orcado.toFixed(2), 'number', 'fw-semibold', 'hab_orc'), 'lanc-col-num') +
-                        UI.td(actions, 'text-end'),
-                        'lanc-sheet-task-row' + (isDirty ? ' lanc-row-dirty' : '')
-                    );
-                }).join('');
-
-            return UI.div(
-                'lanc-sheet-scroll',
-                UI.table(
-                    UI.thead(
-                        UI.tr(
-                            UI.th('ITEM', 'text-center', { rowspan: '2' }) +
-                            UI.th('COMP.', 'text-center', { rowspan: '2' }) +
-                            UI.th('DESCRIÇÃO DA TAREFA', 'text-start', { rowspan: '2' }) +
-                            UI.th('UND.', 'text-center', { rowspan: '2' }) +
-                            UI.th('QUANT. TOTAL', 'text-end', { rowspan: '2' }) +
-                            UI.th('QUANT. POR APTO', 'text-center', { colspan: '2' }) +
-                            UI.th('QTDE DIVISÃO', 'text-end', { rowspan: '2' }) +
-                            UI.th('ORÇADO (R$)', 'text-end', { rowspan: '2' }) +
-                            UI.th('AÇÕES', 'text-end', { rowspan: '2' })
-                        ) +
-                        UI.tr(
-                            UI.th('PREV.', 'text-end') +
-                            UI.th('REAL', 'text-end')
-                        )
-                    ) +
-                    UI.tbody(rows),
-                    'table table-bordered table-sm align-middle lanc-sheet-table grade-sheet-table mb-0'
-                )
-            );
-        };
-
-        // Construtor da tabela editável inline de INFRA (padrão exato da foto: QUANT. TOTAL INICIAL | QUANT. TOTAL REVISADA | ORÇADO)
-        let buildTableInfra = function(listaInf)
-        {
-            let rows = !listaInf.length
-                ? UI.tr(UI.td(UI.div('text-center text-muted py-4', 'Nenhum item cadastrado em Infra.'), '', { colspan: '8' }))
-                : listaInf.map(function(it)
-                {
-                    let est = self.getEstadoItemGrade(it);
-                    let isDirty = !!self.alteracoesGrade[String(it.id)];
-                    let actions = r.tableActions(
-                        UI.button('', UI.icon('bi-plus-lg'), 'btn-outline-primary btn-sm btn-grade-add-item', { 'data-parent-id': String(it.id), 'data-cat': it.categoria, title: 'Adicionar subitem' }) +
-                        UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-grade-del-item', { 'data-id': String(it.id), title: 'Excluir item' })
-                    );
-
-                    if (it.is_parent)
+                    let cells = cols.map(function(col)
                     {
-                        let grpCls = it.nivel === 0 ? 'lanc-sheet-group-0' : (it.nivel === 1 ? 'lanc-sheet-group-1' : 'lanc-sheet-group-2');
-                        return UI.tr(
-                            UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text fw-bold', 'inf_codigo'), 'lanc-col-item') +
-                            UI.td('', 'lanc-col-comp') +
-                            UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text fw-bold text-uppercase', 'inf_nome'), '', { colspan: '5' }) +
-                            UI.td(actions, 'text-end'),
-                            grpCls + (isDirty ? ' lanc-row-dirty' : '')
-                        );
-                    }
+                        let k = col.key;
+                        if (k === 'codigo')
+                        {
+                            return UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text', navPrefix + 'codigo'), 'lanc-col-item');
+                        }
+                        if (k === 'codigo_composicao')
+                        {
+                            return UI.td(makeInput(it.id, 'codigo_composicao', est.codigo_composicao, 'text', 'text-center', navPrefix + 'comp'), 'lanc-col-comp');
+                        }
+                        if (k === 'nome')
+                        {
+                            return UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text', navPrefix + 'nome'), 'lanc-col-desc');
+                        }
+                        if (k === 'unidade')
+                        {
+                            return UI.td(makeInput(it.id, 'unidade', est.unidade, 'text', 'text-center', navPrefix + 'und'), 'lanc-col-und');
+                        }
+                        if (k === 'quantidade_total')
+                        {
+                            return UI.td(makeInput(it.id, 'quantidade_total', est.quantidade_total.toFixed(2), 'number', '', navPrefix + 'qtd'), 'lanc-col-num');
+                        }
+                        if (k === 'quantidade_revisada')
+                        {
+                            return UI.td(makeInput(it.id, 'quantidade_revisada', est.quantidade_revisada !== null ? est.quantidade_revisada.toFixed(2) : '', 'number', '', navPrefix + 'qtd_rev', { placeholder: '—' }), 'lanc-col-num');
+                        }
+                        if (k === 'qtd_por_apto_prev')
+                        {
+                            return UI.td(UI.span('grade-cell-prev producao-tabular text-muted', self.formatQty(est.qtd_por_apto_prev)), 'lanc-col-num text-end');
+                        }
+                        if (k === 'qtd_por_apto_real')
+                        {
+                            return UI.td(makeInput(it.id, 'qtd_por_apto_real', est.qtd_por_apto_real.toFixed(2), 'number', 'fw-semibold', navPrefix + 'real'), 'lanc-col-num');
+                        }
+                        if (k === 'qtd_divisao')
+                        {
+                            return UI.td(makeInput(it.id, 'qtd_divisao', est.qtd_divisao.toFixed(2), 'number', '', navPrefix + 'div'), 'lanc-col-num');
+                        }
+                        if (k === 'valor_orcado')
+                        {
+                            return UI.td(makeInput(it.id, 'valor_orcado', est.valor_orcado.toFixed(2), 'number', 'fw-semibold', navPrefix + 'orc'), 'lanc-col-num');
+                        }
 
-                    return UI.tr(
-                        UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text', 'inf_codigo'), 'lanc-col-item') +
-                        UI.td(makeInput(it.id, 'codigo_composicao', est.codigo_composicao, 'text', 'text-center', 'inf_comp'), 'lanc-col-comp') +
-                        UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text', 'inf_nome'), 'lanc-col-desc') +
-                        UI.td(makeInput(it.id, 'unidade', est.unidade, 'text', 'text-center', 'inf_und'), 'lanc-col-und') +
-                        UI.td(makeInput(it.id, 'quantidade_total', est.quantidade_total.toFixed(2), 'number', '', 'inf_qtd_ini'), 'lanc-col-num') +
-                        UI.td(makeInput(it.id, 'quantidade_revisada', est.quantidade_revisada !== null ? est.quantidade_revisada.toFixed(2) : '', 'number', '', 'inf_qtd_rev', { placeholder: '—' }), 'lanc-col-num') +
-                        UI.td(makeInput(it.id, 'valor_orcado', est.valor_orcado.toFixed(2), 'number', 'fw-semibold', 'inf_orc'), 'lanc-col-num') +
-                        UI.td(actions, 'text-end'),
-                        'lanc-sheet-task-row' + (isDirty ? ' lanc-row-dirty' : '')
-                    );
+                        // Coluna personalizada criada pelo usuário (salva em dados_extras)
+                        let rawVal = (est.dados_extras && est.dados_extras[k] !== undefined && est.dados_extras[k] !== null) ? est.dados_extras[k] : '';
+                        let isNum = col.type === 'number' || col.type === 'currency' || col.type === 'percent';
+                        let dispVal = (isNum && rawVal !== '' && !isNaN(Number(rawVal))) ? Number(rawVal).toFixed(2) : String(rawVal);
+                        let inpCls = isNum ? '' : 'lanc-sheet-input-text';
+                        let tdCls = isNum ? 'lanc-col-num' : 'lanc-col-extra-text';
+                        return UI.td(
+                            makeInput(it.id, k, dispVal, isNum ? 'number' : 'text', inpCls, navPrefix + k, {
+                                'data-extra': '1',
+                                'data-col-type': col.type || 'text',
+                                placeholder: isNum ? '0,00' : '—'
+                            }),
+                            tdCls
+                        );
+                    }).join('');
+
+                    return UI.tr(cells + UI.td(actions, 'text-end'), 'lanc-sheet-task-row' + (isDirty ? ' lanc-row-dirty' : ''));
                 }).join('');
 
             return UI.div(
                 'lanc-sheet-scroll',
                 UI.table(
-                    UI.thead(
-                        UI.tr(
-                            UI.th('ITEM', 'text-center') +
-                            UI.th('COMP.', 'text-center') +
-                            UI.th('DESCRIÇÃO DA TAREFA', 'text-start') +
-                            UI.th('UND.', 'text-center') +
-                            UI.th('QUANT. TOTAL INICIAL', 'text-end') +
-                            UI.th('QUANT. TOTAL REVISADA', 'text-end') +
-                            UI.th('ORÇADO (R$)', 'text-end') +
-                            UI.th('AÇÕES', 'text-end')
-                        )
-                    ) +
-                    UI.tbody(rows),
+                    theadHtml + UI.tbody(rows),
                     'table table-bordered table-sm align-middle lanc-sheet-table grade-sheet-table mb-0'
                 )
             );
@@ -1185,11 +1498,11 @@ class ProducaoGradesView extends View
         let tableHtml = '';
         if (this.abaAtiva === 'infra')
         {
-            tableHtml = buildTableInfra(visiveis);
+            tableHtml = buildDynamicTable('infra', visiveis);
         }
         else if (this.abaAtiva === 'habitacao')
         {
-            tableHtml = buildTableHabitacao(visiveis);
+            tableHtml = buildDynamicTable('habitacao', visiveis);
         }
         else
         {
@@ -1198,11 +1511,11 @@ class ProducaoGradesView extends View
             tableHtml =
                 UI.div('mb-3',
                     UI.div('small fw-bold text-uppercase text-muted mb-1', UI.icon('bi-house-door-fill', 'me-1') + 'Base de Habitação (por Blocos / Aptos)') +
-                    buildTableHabitacao(onlyHab)
+                    buildDynamicTable('habitacao', onlyHab)
                 ) +
                 UI.div('',
                     UI.div('small fw-bold text-uppercase text-muted mb-1', UI.icon('bi-signpost-split-fill', 'me-1') + 'Base de Infra (Quant. Inicial / Revisada)') +
-                    buildTableInfra(onlyInf)
+                    buildDynamicTable('infra', onlyInf)
                 );
         }
 
@@ -1245,6 +1558,9 @@ class ProducaoGradesView extends View
         let toolbar = UI.div('d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2',
             UI.div('d-flex align-items-center flex-wrap gap-2', abas + searchBar) +
             UI.div('d-flex align-items-center gap-2',
+                UI.button('btn-grade-config-colunas', UI.icon('bi-layout-three-columns', 'me-1') + 'Colunas', 'btn-outline-secondary btn-sm', {
+                    title: 'Renomear, reordenar, ocultar ou criar novas colunas na grade'
+                }) +
                 UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Novo Item / Grupo', 'btn-outline-primary btn-sm btn-grade-add-item', {
                     'data-parent-id': '',
                     'data-cat': this.abaAtiva === 'infra' ? 'infra' : 'habitacao'
@@ -1276,6 +1592,141 @@ class ProducaoGradesView extends View
                 headerActions
             )
         );
+    }
+
+    abrirModalColunas()
+    {
+        if (!this.gradeDetalhes) { return; }
+        this.colunasModalCat = this.abaAtiva === 'infra' ? 'infra' : 'habitacao';
+        this.colunasDraft = {
+            habitacao: this.getColunasAtuais('habitacao').map(function(c) { return Object.assign({}, c); }),
+            infra: this.getColunasAtuais('infra').map(function(c) { return Object.assign({}, c); })
+        };
+        jQuery('.btn-gcol-aba').removeClass('is-active');
+        jQuery('.btn-gcol-aba[data-cat="' + this.colunasModalCat + '"]').addClass('is-active');
+        jQuery('#gcol-nova-label').val('');
+        jQuery('#gcol-nova-tipo').val('text');
+        this.renderListaColunasModal();
+        UI.showModal('modal-grade-colunas');
+    }
+
+    renderListaColunasModal()
+    {
+        let r = UI.getRenderer();
+        let list = (this.colunasDraft && this.colunasDraft[this.colunasModalCat]) ? this.colunasDraft[this.colunasModalCat] : [];
+        let typeLabels = {
+            text: 'Texto',
+            number: 'Número',
+            currency: 'Moeda (R$)',
+            percent: 'Percentual (%)',
+            computed: 'Calculado'
+        };
+
+        let rows = list.map(function(col, idx)
+        {
+            let chkAttrs = {
+                type: 'checkbox',
+                class: 'form-check-input gcol-check-visible',
+                'data-idx': String(idx)
+            };
+            if (col.visible !== false || col.required) { chkAttrs.checked = 'checked'; }
+            if (col.required) { chkAttrs.disabled = 'disabled'; chkAttrs.title = 'Coluna obrigatória'; }
+
+            let inpLabel = UI.element('input', {
+                type: 'text',
+                class: 'form-control form-control-sm gcol-input-label',
+                'data-idx': String(idx),
+                value: col.label || ''
+            });
+
+            let origemBadge = col.system
+                ? r.statusBadge('Padrão', 'secondary', 'producao-count-pill')
+                : r.statusBadge('Personalizada', 'primary', 'producao-count-pill');
+            let tipoBadge = r.statusBadge(typeLabels[col.type] || 'Texto', 'info', 'producao-count-pill ms-1');
+
+            let btnUp = UI.button('', UI.icon('bi-arrow-up'), 'btn-outline-secondary btn-sm btn-gcol-up', Object.assign({
+                'data-idx': String(idx),
+                title: 'Mover coluna para a esquerda'
+            }, idx === 0 ? { disabled: 'disabled' } : {}));
+
+            let btnDown = UI.button('', UI.icon('bi-arrow-down'), 'btn-outline-secondary btn-sm btn-gcol-down', Object.assign({
+                'data-idx': String(idx),
+                title: 'Mover coluna para a direita'
+            }, idx === list.length - 1 ? { disabled: 'disabled' } : {}));
+
+            let btnDel = !col.system
+                ? UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-gcol-del', { 'data-idx': String(idx), title: 'Remover coluna personalizada' })
+                : '';
+
+            return UI.tr(
+                UI.td(UI.element('input', chkAttrs), 'text-center', { style: 'width: 60px;' }) +
+                UI.td(inpLabel) +
+                UI.td(origemBadge + tipoBadge, 'text-nowrap', { style: 'width: 190px;' }) +
+                UI.td(UI.div('d-inline-flex align-items-center gap-1', btnUp + btnDown + btnDel), 'text-end text-nowrap', { style: 'width: 120px;' })
+            );
+        }).join('');
+
+        jQuery('#grade-colunas-lista').html(
+            UI.div(
+                'table-responsive border rounded-3',
+                UI.table(
+                    UI.thead(
+                        UI.tr(
+                            UI.th('Exibir', 'text-center small text-muted') +
+                            UI.th('Título da Coluna (editável)', 'small text-muted') +
+                            UI.th('Origem / Tipo', 'small text-muted') +
+                            UI.th('Ordem', 'text-end small text-muted')
+                        )
+                    ) + UI.tbody(rows),
+                    'table table-sm align-middle mb-0'
+                )
+            )
+        );
+    }
+
+    async salvarColunasGrade()
+    {
+        if (!this.gradeDetalhes || !this.colunasDraft) { return; }
+
+        let normalizeList = function(arr, catKey)
+        {
+            let defaults = ProducaoGradesView.getDefaultColunas(catKey);
+            let defMap = {};
+            defaults.forEach(function(d) { defMap[d.key] = d; });
+            return (arr || []).map(function(c)
+            {
+                let def = defMap[c.key] || null;
+                let lbl = String(c.label || '').trim() || (def ? def.label : c.key);
+                return {
+                    key: c.key,
+                    label: lbl,
+                    type: def ? def.type : (c.type || 'text'),
+                    system: !!def,
+                    visible: (def && def.required) ? true : (c.visible !== false),
+                    required: !!(def && def.required)
+                };
+            });
+        };
+
+        let payload = {
+            grade_id: Number(this.gradeDetalhes.id),
+            colunas_config: {
+                habitacao: normalizeList(this.colunasDraft.habitacao, 'habitacao'),
+                infra: normalizeList(this.colunasDraft.infra, 'infra')
+            }
+        };
+
+        try
+        {
+            let res = await AppApi.post('grades/colunas', payload);
+            this.gradeDetalhes.colunas_config = payload.colunas_config;
+            let gItem = this.grades.find(function(x) { return Number(x.id) === Number(this.gradeDetalhes.id); }.bind(this));
+            if (gItem) { gItem.colunas_config = payload.colunas_config; }
+            UI.hideModal('modal-grade-colunas');
+            AppApi.toast((res && res.message) ? res.message : 'Colunas da grade salvas!', 'success');
+            this.renderDetalhesGrade();
+        }
+        catch (err) {}
     }
 
     async recarregarTipos()
