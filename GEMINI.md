@@ -37,3 +37,8 @@ Consulte antes de criar ou alterar módulos:
 - Ao concluir qualquer alteração local válida neste repositório, execute automaticamente:
   1. Sincronize os arquivos de frontend alterados (`kore-front/app/` e `kore-front/templates/leanapp/css/leanapp-theme.css`) para `docs/` (mantendo `docs/index.html` e `docs/app/services/app-demo-store.js` atualizados).
   2. Faça commit e push automático para `origin/engenheiro` (pode utilizar `.\publicar_engenheiro.bat "tipo(escopo): descricao"`).
+## 6. Fluxo Git e Proteção da Branch `main`
+- **Trabalhe e envie (`git push`) EXCLUSIVAMENTE na branch `engenheiro`.**
+- **NUNCA** faça `commit`, `merge` ou `git push` diretamente na branch `main`.
+- Antes de qualquer `git push`, confirme com `git branch --show-current` que você está na branch `engenheiro`.
+- A branch `main` é reservada exclusivamente para revisão e merge pela equipe principal (Alex / Kodey Sistemas).

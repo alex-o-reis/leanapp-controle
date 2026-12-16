@@ -12,3 +12,4 @@ Regras críticas inegociáveis:
 4. Estilo de chaves Allman em PHP, JS e CSS.
 5. Toda alteração de schema deve passar por migration em `kore-api/app/migrations/`.
 6. Sempre trabalhar na branch `engenheiro` (nunca direto na `main`). Ao concluir qualquer alteração local, sincronizar `docs/` com `kore-front/` e publicar automaticamente com `git commit` + `git push origin engenheiro` (ou executando `.\publicar_engenheiro.bat "mensagem"`).
+6. Trabalhar e fazer `git push` EXCLUSIVAMENTE na branch `engenheiro` — NUNCA fazer commit, merge ou push direto na `main`.
