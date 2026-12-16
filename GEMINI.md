@@ -31,3 +31,9 @@ Consulte antes de criar ou alterar módulos:
 - `skills/kore-framework/SKILL.md` — Arquitetura, CLI e componentes `UI.*` do Kore Framework.
 - `skills/leanapp-ui/SKILL.md` — `LeanAppRenderer`, design tokens e padrões visuais do LeanApp.
 - `skills/controle-domain/SKILL.md` — Base inicial (`bases`, `obras`, `AppApi`, `AppDemoStore`) e escopo funcional de Controle de Obras.
+
+## 6. Publicação Automática no GitHub (`engenheiro` + Demo `docs/`)
+- Trabalhe **sempre na branch `engenheiro`** (nunca direto na `main`).
+- Ao concluir qualquer alteração local válida neste repositório, execute automaticamente:
+  1. Sincronize os arquivos de frontend alterados (`kore-front/app/` e `kore-front/templates/leanapp/css/leanapp-theme.css`) para `docs/` (mantendo `docs/index.html` e `docs/app/services/app-demo-store.js` atualizados).
+  2. Faça commit e push automático para `origin/engenheiro` (pode utilizar `.\publicar_engenheiro.bat "tipo(escopo): descricao"`).
