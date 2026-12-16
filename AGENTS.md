@@ -11,3 +11,4 @@ Regras críticas inegociáveis:
 3. Usar jQuery + `AppApi` no frontend; nunca usar `alert`/`confirm`/`prompt`.
 4. Estilo de chaves Allman em PHP, JS e CSS.
 5. Toda alteração de schema deve passar por migration em `kore-api/app/migrations/`.
+6. Trabalhar e fazer `git push` EXCLUSIVAMENTE na branch `engenheiro` — NUNCA fazer commit, merge ou push direto na `main`.
