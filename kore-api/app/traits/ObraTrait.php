@@ -15,4 +15,5 @@ trait ObraTrait
     public $ATIVO = 1;
     public $CREATED_AT;
     public $UPDATED_AT;
+    public $BLOCOS_CONFIG;
 }

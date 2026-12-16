@@ -1,9 +1,13 @@
 /**
  * ProducaoLancamentoView — Painel "Lançamento de Produção" (#/producao/lancamento).
  *
- * Permite lançar mês a mês a produção (R$ ou % do orçado) de cada atividade final da obra.
- * Os lançamentos são salvos em producao_lancamentos e sincronizam automaticamente as
- * visões Consolidado, Habitação, Infra e Produção Lançada.
+ * Grade de apontamento mensal no padrão exato da planilha de engenharia:
+ *   ITEM | COMP. | DESCRIÇÃO DA TAREFA | UND. | QUANT. TOTAL |
+ *   QUANTIDADE POR APTO (PREV. / REAL) | QTDE PARA DIVISÃO |
+ *   BLOCOS (BL 1, BL 2...) | TOTAL APTOS | PRODUÇÃO ACUMULADA
+ *
+ * Todos os lançamentos gravados em producao_lancamentos convertem-se automaticamente
+ * para físico-financeiro (R$ e %) alimentando Consolidado, Habitação, Infra e Produção Lançada.
  *
  * Construída 100% via UI.* e LeanAppRenderer (zero HTML cru).
  */
@@ -17,16 +21,30 @@ class ProducaoLancamentoView extends View
         this.obras = [];
         this.obraIdSelecionada = null;
         this.competencia = ProducaoLancamentoView.ultimaCompetencia || AppApi.todayIso().substring(0, 7);
+        this.blocos = ['BL 1'];
         this.itensGrade = [];
         this.alteracoes = {};
         this.filtroBusca = '';
-        this.filtroCategoria = 'todas';
+        this.filtroCategoria = 'habitacao';
         this.filtroFrenteId = '';
         this.filtroModo = 'todos';
-        this.limiteExibicao = 30;
+        this.limiteExibicao = 80;
 
         this.renderShell();
         this.carregarInicial();
+    }
+
+    /**
+     * Formata quantidades no padrão brasileiro (ex.: 1920 -> "1.920,00").
+     */
+    formatQty(val)
+    {
+        let num = Number(val || 0);
+        if (isNaN(num)) { num = 0; }
+        return new Intl.NumberFormat('pt-BR', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        }).format(num);
     }
 
     /**
@@ -94,42 +112,26 @@ class ProducaoLancamentoView extends View
 
         let header = r.pageHeader(
             'Lançamento de Produção',
-            'Lance a produção mês a mês por atividade. Os valores gravados alimentam automaticamente Consolidado, Habitação, Infra e Produção Lançada.',
+            'Grade mensal de lançamento por bloco e quantidade (padrão planilha). Alimenta automaticamente Consolidado, Habitação, Infra e Produção Lançada.',
             headerActions
         );
 
         let kpiRow = UI.div('row g-3 mb-3', '', { id: 'lanc-kpis' });
 
-        // Barra de metadados do lote + filtros da grade
+        // Barra compacta de parâmetros e filtros
         let metaBar = r.card(
-            UI.icon('bi-sliders', 'me-1') + 'Parâmetros do Lançamento Mensal',
+            '',
             UI.div(
                 'row g-2 align-items-end',
-                UI.div('col-6 col-md-2', UI.input('date', 'lanc-data', false, 'Data do Apontamento', AppApi.todayIso())) +
+                UI.div('col-6 col-md-2', UI.input('date', 'lanc-data', false, 'Data Apontamento', AppApi.todayIso())) +
                 UI.div('col-6 col-md-3', UI.input('text', 'lanc-responsavel', false, 'Responsável / Engenheiro', '')) +
-                UI.div('col-12 col-md-3', UI.input('text', 'lanc-busca', false, 'Buscar atividade, código ou frente', '')) +
-                UI.div('col-6 col-md-2', r.nativeSelect('lanc-categoria', 'Aba', [
-                    { value: 'todas', text: 'Todas as abas' },
-                    { value: 'habitacao', text: 'Habitação' },
-                    { value: 'infra', text: 'Infra' }
-                ], false)) +
+                UI.div('col-12 col-md-3', UI.input('text', 'lanc-busca', false, 'Buscar item, comp. ou tarefa', '')) +
+                UI.div('col-6 col-md-2', r.nativeSelect('lanc-frente-select', 'Frente', [{ value: '', text: 'Todas as frentes' }], false)) +
                 UI.div('col-6 col-md-2', r.nativeSelect('lanc-modo-filtro', 'Exibir', [
-                    { value: 'todos', text: 'Todas as atividades' },
+                    { value: 'todos', text: 'Planilha completa' },
                     { value: 'com_valor', text: 'Lançadas no mês' },
-                    { value: 'com_saldo', text: 'Com saldo a medir' },
                     { value: 'alterados', text: 'Alteradas agora' }
                 ], false))
-            ) +
-            UI.div(
-                'd-flex align-items-center justify-content-between flex-wrap gap-2 mt-1',
-                UI.div('d-flex align-items-center gap-2',
-                    UI.small('Filtrar por frente:', 'text-muted fw-semibold') +
-                    r.nativeSelect('lanc-frente-select', '', [{ value: '', text: 'Todas as frentes' }], false, 'form-select-sm w-auto producao-frente-select')
-                ) +
-                UI.small(
-                    'Dica: digite o valor em R$ ou o % do mês — ambos se sincronizam automaticamente e atualizam o novo acumulado ao vivo.',
-                    'text-muted'
-                )
             ),
             '',
             'mb-3'
@@ -142,18 +144,39 @@ class ProducaoLancamentoView extends View
             'producao-lanc-sticky-bar d-flex align-items-center justify-content-between flex-wrap gap-2',
             UI.div('d-flex align-items-center flex-wrap gap-3 small',
                 UI.span('', UI.icon('bi-calendar3', 'me-1 text-primary') + UI.strong('Competência: ') + UI.span('', AppApi.formatCompetencia(this.competencia, true), { id: 'lanc-sticky-comp' })) +
-                UI.span('', UI.strong('Total no Mês: ') + UI.span('producao-sensitive producao-tabular text-primary fw-bold', 'R$ 0,00', { id: 'lanc-sticky-total' })) +
-                UI.span('text-muted', '0 alteração(ões) pendente(s)', { id: 'lanc-sticky-dirty' })
+                UI.span('', UI.strong('Produção no Mês: ') + UI.span('producao-sensitive producao-tabular text-primary fw-bold', 'R$ 0,00', { id: 'lanc-sticky-total' })) +
+                UI.span('text-muted', 'Nenhuma alteração pendente', { id: 'lanc-sticky-dirty' })
             ) +
             UI.div('d-flex align-items-center gap-2',
-                UI.button('btn-lanc-descartar', 'Descartar Alterações', 'btn-outline-secondary btn-sm') +
+                UI.button('btn-lanc-descartar', 'Descartar', 'btn-outline-secondary btn-sm') +
                 UI.button('btn-lanc-salvar-rodape', UI.icon('bi-check2-circle', 'me-1') + 'Salvar Lançamentos do Mês', 'btn-primary btn-sm')
             )
         );
 
+        // Modal de gerenciamento de colunas de BLOCOS da obra (BL 1, BL 2...)
+        let modalBlocosBody =
+            UI.p('Configure as colunas exibidas sob "BLOCOS" na grade desta obra (ex.: BL 1, BL 2, TORRE A).', 'small text-muted mb-2') +
+            UI.div('d-flex flex-wrap gap-2 mb-3', '', { id: 'lanc-blocos-chips' }) +
+            UI.div(
+                'input-group input-group-sm',
+                UI.element('input', {
+                    type: 'text',
+                    id: 'lanc-novo-bloco-nome',
+                    class: 'form-control',
+                    placeholder: 'Nome do novo bloco (ex.: BL 2)'
+                }) +
+                UI.button('btn-lanc-add-bloco-chip', UI.icon('bi-plus-lg', 'me-1') + 'Adicionar Bloco', 'btn-outline-primary btn-sm')
+            );
+
+        let modalBlocosFooter =
+            UI.button('btn-lanc-blocos-cancel', 'Cancelar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' }) +
+            UI.button('btn-lanc-blocos-salvar', 'Salvar Blocos', 'btn-primary');
+
+        let modalBlocos = UI.modal('modal-lanc-blocos', 'Configurar Colunas de Blocos da Obra', modalBlocosBody, modalBlocosFooter);
+
         let rootClass = ProducaoView.ocultarValores ? 'producao-hide-values' : '';
         jQuery('.conteudo-interno').html(
-            UI.div(rootClass, header + kpiRow + metaBar + gradeSlot + stickySaveBar, { id: 'lanc-root' })
+            UI.div(rootClass, header + kpiRow + metaBar + gradeSlot + stickySaveBar + modalBlocos, { id: 'lanc-root' })
         );
         this.bindEvents();
     }
@@ -175,7 +198,7 @@ class ProducaoLancamentoView extends View
                 ProducaoView.ultimaObraId = novaObra;
                 self.alteracoes = {};
                 self.filtroFrenteId = '';
-                self.limiteExibicao = 30;
+                self.limiteExibicao = 80;
                 self.carregarGrade();
             }
         });
@@ -188,7 +211,6 @@ class ProducaoLancamentoView extends View
                 self.competencia = val;
                 ProducaoLancamentoView.ultimaCompetencia = val;
                 self.alteracoes = {};
-                self.limiteExibicao = 30;
                 self.carregarGrade();
             }
         });
@@ -224,119 +246,194 @@ class ProducaoLancamentoView extends View
             jQuery('#label-lanc-privacidade').text(ProducaoView.ocultarValores ? 'Mostrar valores' : 'Ocultar valores');
         });
 
-        // Filtros da grade
-        jQuery(document).on('input.producaoLancView', '#lanc-busca', function()
+        // Troca de aba estilo Excel (Habitação | Infra | Todas)
+        jQuery(document).on('click.producaoLancView', '.btn-lanc-aba', function()
         {
-            self.filtroBusca = String(jQuery(this).val() || '').trim().toLowerCase();
-            self.limiteExibicao = 30;
+            let cat = String(jQuery(this).attr('data-cat') || 'habitacao');
+            self.filtroCategoria = cat;
+            self.filtroFrenteId = '';
+            self.limiteExibicao = 80;
+            self.popularSelectFrentes();
             self.renderGrade();
         });
 
-        jQuery(document).on('change.producaoLancView', '#lanc-categoria', function()
+        // Filtros
+        jQuery(document).on('input.producaoLancView', '#lanc-busca', function()
         {
-            self.filtroCategoria = String(jQuery(this).val() || 'todas');
-            self.filtroFrenteId = '';
-            self.limiteExibicao = 30;
-            self.popularSelectFrentes();
+            self.filtroBusca = String(jQuery(this).val() || '').trim().toLowerCase();
+            self.limiteExibicao = 80;
             self.renderGrade();
         });
 
         jQuery(document).on('change.producaoLancView', '#lanc-frente-select', function()
         {
             self.filtroFrenteId = String(jQuery(this).val() || '');
-            self.limiteExibicao = 30;
+            self.limiteExibicao = 80;
             self.renderGrade();
         });
 
         jQuery(document).on('change.producaoLancView', '#lanc-modo-filtro', function()
         {
             self.filtroModo = String(jQuery(this).val() || 'todos');
-            self.limiteExibicao = 30;
+            self.limiteExibicao = 80;
             self.renderGrade();
         });
 
-        // Edição inline de Valor no Mês (R$) -> recalcula % no mês e novo acumulado ao vivo
-        jQuery(document).on('input.producaoLancView', '.lanc-input-valor', function()
+        // Edição inline de QUANT. TOTAL
+        jQuery(document).on('input.producaoLancView', '.lanc-in-qtd-total', function()
         {
             let noId = Number(jQuery(this).attr('data-no-id') || 0);
             let item = self.findItem(noId);
             if (!item) { return; }
 
-            let val = AppApi.parseMoney(jQuery(this).val());
-            self.registrarAlteracao(item, { valor_mes: val });
+            let estado = self.getEstadoLinha(item);
+            let oldPrev = estado.qtd_divisao > 0 ? (estado.quantidade_total / estado.qtd_divisao) : 0;
+            let realAcompanhavaPrev = Math.abs(estado.qtd_por_apto_real - oldPrev) < 0.01;
+
+            let novaQtd = Math.max(0, Number(jQuery(this).val() || 0));
+            let novoPrev = estado.qtd_divisao > 0 ? (novaQtd / estado.qtd_divisao) : 0;
+            let novoReal = realAcompanhavaPrev ? Math.round(novoPrev * 10000) / 10000 : estado.qtd_por_apto_real;
+
+            self.registrarAlteracao(item, {
+                quantidade_total: novaQtd,
+                qtd_por_apto_real: novoReal
+            });
 
             let $row = jQuery(this).closest('tr');
-            let pctMes = item.valor_orcado > 0 ? Math.round((val / item.valor_orcado) * 1000) / 10 : 0;
-            $row.find('.lanc-input-pct').val(pctMes > 0 ? String(pctMes) : '0');
-            self.atualizarCelulaAcumulado($row, item);
+            if (realAcompanhavaPrev)
+            {
+                $row.find('.lanc-in-real').val(novoReal.toFixed(2));
+            }
+            self.atualizarCalculosLinha($row, item);
             self.renderKpis();
         });
 
-        // Edição inline de % no Mês -> calcula Valor no Mês (R$) e novo acumulado ao vivo
-        jQuery(document).on('input.producaoLancView', '.lanc-input-pct', function()
-        {
-            let noId = Number(jQuery(this).attr('data-no-id') || 0);
-            let item = self.findItem(noId);
-            if (!item || item.valor_orcado <= 0) { return; }
-
-            let pct = Math.max(0, Number(jQuery(this).val() || 0));
-            let val = Math.round(item.valor_orcado * (pct / 100) * 100) / 100;
-            self.registrarAlteracao(item, { valor_mes: val });
-
-            let $row = jQuery(this).closest('tr');
-            $row.find('.lanc-input-valor').val(val > 0 ? val.toFixed(2) : '0');
-            self.atualizarCelulaAcumulado($row, item);
-            self.renderKpis();
-        });
-
-        // Edição inline de Observações
-        jQuery(document).on('input.producaoLancView', '.lanc-input-obs', function()
-        {
-            let noId = Number(jQuery(this).attr('data-no-id') || 0);
-            let item = self.findItem(noId);
-            if (!item) { return; }
-            self.registrarAlteracao(item, { observacoes: String(jQuery(this).val() || '') });
-            self.atualizarBarraRodape();
-        });
-
-        // Botão atalho "Completar saldo" (100% do orçado) em 1 clique
-        jQuery(document).on('click.producaoLancView', '.btn-lanc-completar-saldo', function()
-        {
-            let noId = Number(jQuery(this).attr('data-no-id') || 0);
-            let item = self.findItem(noId);
-            if (!item || item.valor_orcado <= 0) { return; }
-
-            let saldo = Math.max(0, Math.round((item.valor_orcado - item.acumulado_anterior - item.acumulado_posterior) * 100) / 100);
-            self.registrarAlteracao(item, { valor_mes: saldo });
-
-            let $row = jQuery(this).closest('tr');
-            let pctMes = Math.round((saldo / item.valor_orcado) * 1000) / 10;
-            $row.find('.lanc-input-valor').val(saldo.toFixed(2));
-            $row.find('.lanc-input-pct').val(String(pctMes));
-            self.atualizarCelulaAcumulado($row, item);
-            self.renderKpis();
-        });
-
-        // Botão zerar lançamento do mês na linha
-        jQuery(document).on('click.producaoLancView', '.btn-lanc-zerar-linha', function()
+        // Edição inline de QTDE PARA DIVISÃO
+        jQuery(document).on('input.producaoLancView', '.lanc-in-divisao', function()
         {
             let noId = Number(jQuery(this).attr('data-no-id') || 0);
             let item = self.findItem(noId);
             if (!item) { return; }
 
-            self.registrarAlteracao(item, { valor_mes: 0, observacoes: '' });
+            let estado = self.getEstadoLinha(item);
+            let oldPrev = estado.qtd_divisao > 0 ? (estado.quantidade_total / estado.qtd_divisao) : 0;
+            let realAcompanhavaPrev = Math.abs(estado.qtd_por_apto_real - oldPrev) < 0.01;
+
+            let novaDiv = Math.max(0.01, Number(jQuery(this).val() || 1));
+            let novoPrev = estado.quantidade_total / novaDiv;
+            let novoReal = realAcompanhavaPrev ? Math.round(novoPrev * 10000) / 10000 : estado.qtd_por_apto_real;
+
+            self.registrarAlteracao(item, {
+                qtd_divisao: novaDiv,
+                qtd_por_apto_real: novoReal
+            });
+
             let $row = jQuery(this).closest('tr');
-            $row.find('.lanc-input-valor').val('0');
-            $row.find('.lanc-input-pct').val('0');
-            $row.find('.lanc-input-obs').val('');
-            self.atualizarCelulaAcumulado($row, item);
+            if (realAcompanhavaPrev)
+            {
+                $row.find('.lanc-in-real').val(novoReal.toFixed(2));
+            }
+            self.atualizarCalculosLinha($row, item);
             self.renderKpis();
+        });
+
+        // Edição inline de QUANTIDADE POR APTO — REAL
+        jQuery(document).on('input.producaoLancView', '.lanc-in-real', function()
+        {
+            let noId = Number(jQuery(this).attr('data-no-id') || 0);
+            let item = self.findItem(noId);
+            if (!item) { return; }
+
+            let novoReal = Math.max(0, Number(jQuery(this).val() || 0));
+            self.registrarAlteracao(item, { qtd_por_apto_real: novoReal });
+            self.atualizarCalculosLinha(jQuery(this).closest('tr'), item);
+            self.renderKpis();
+        });
+
+        // Edição inline de qualquer coluna de BLOCO (BL 1, BL 2...)
+        jQuery(document).on('input.producaoLancView', '.lanc-in-bloco', function()
+        {
+            let noId = Number(jQuery(this).attr('data-no-id') || 0);
+            let bloco = String(jQuery(this).attr('data-bloco') || '');
+            let item = self.findItem(noId);
+            if (!item || !bloco) { return; }
+
+            let estado = self.getEstadoLinha(item);
+            let novosBlocos = Object.assign({}, estado.blocos);
+            novosBlocos[bloco] = Math.max(0, Number(jQuery(this).val() || 0));
+
+            self.registrarAlteracao(item, { blocos: novosBlocos });
+            self.atualizarCalculosLinha(jQuery(this).closest('tr'), item);
+            self.renderKpis();
+        });
+
+        // Navegação estilo Excel: Enter move o foco para a mesma coluna na linha de tarefa abaixo
+        jQuery(document).on('keydown.producaoLancView', '.lanc-sheet-input', function(e)
+        {
+            if (e.key !== 'Enter') { return; }
+            e.preventDefault();
+            let colAttr = jQuery(this).attr('data-col-nav') || '';
+            let $all = jQuery('.lanc-sheet-input[data-col-nav="' + colAttr + '"]');
+            let idx = $all.index(this);
+            if (idx >= 0 && idx + 1 < $all.length)
+            {
+                $all.eq(idx + 1).trigger('focus').trigger('select');
+            }
+        });
+
+        // Configurar colunas de BLOCOS
+        jQuery(document).on('click.producaoLancView', '#btn-lanc-config-blocos', function()
+        {
+            self._blocosTemp = self.blocos.slice();
+            self.renderChipsBlocosModal();
+            jQuery('#lanc-novo-bloco-nome').val('BL ' + (self._blocosTemp.length + 1));
+            UI.showModal('modal-lanc-blocos');
+        });
+
+        jQuery(document).on('click.producaoLancView', '#btn-lanc-add-bloco-chip', function()
+        {
+            let nome = String(jQuery('#lanc-novo-bloco-nome').val() || '').trim().toUpperCase();
+            if (!nome) { return; }
+            if (self._blocosTemp.indexOf(nome) === -1)
+            {
+                self._blocosTemp.push(nome);
+                self.renderChipsBlocosModal();
+                jQuery('#lanc-novo-bloco-nome').val('BL ' + (self._blocosTemp.length + 1));
+            }
+        });
+
+        jQuery(document).on('click.producaoLancView', '.btn-rem-bloco-chip', function()
+        {
+            if (self._blocosTemp.length <= 1)
+            {
+                AppApi.toast('Mantenha pelo menos 1 coluna de bloco.', 'warning');
+                return;
+            }
+            let b = String(jQuery(this).attr('data-bloco') || '');
+            self._blocosTemp = self._blocosTemp.filter(function(x) { return x !== b; });
+            self.renderChipsBlocosModal();
+        });
+
+        jQuery(document).on('click.producaoLancView', '#btn-lanc-blocos-salvar', async function()
+        {
+            try
+            {
+                let res = await AppApi.post('lancamentos/blocos', {
+                    obra_id: self.obraIdSelecionada,
+                    blocos: self._blocosTemp
+                });
+                self.blocos = (res && Array.isArray(res.blocos)) ? res.blocos : self._blocosTemp;
+                UI.hideModal('modal-lanc-blocos');
+                AppApi.toast('Colunas de blocos atualizadas!', 'success');
+                await self.carregarGrade();
+            }
+            catch (err) {}
         });
 
         // Paginação da grade
         jQuery(document).on('click.producaoLancView', '#btn-lanc-mais', function()
         {
-            self.limiteExibicao += 30;
+            self.limiteExibicao += 100;
             self.renderGrade();
         });
 
@@ -346,7 +443,7 @@ class ProducaoLancamentoView extends View
             self.renderGrade();
         });
 
-        // Descartar alterações não salvas
+        // Descartar alterações
         jQuery(document).on('click.producaoLancView', '#btn-lanc-descartar', function()
         {
             if (!Object.keys(self.alteracoes).length)
@@ -367,33 +464,109 @@ class ProducaoLancamentoView extends View
         });
     }
 
+    renderChipsBlocosModal()
+    {
+        let chips = (this._blocosTemp || []).map(function(b)
+        {
+            return UI.span(
+                'badge leanapp-badge leanapp-badge-navy d-inline-flex align-items-center gap-2',
+                AppApi.esc(b) +
+                UI.element('button', {
+                    type: 'button',
+                    class: 'btn-close btn-close-white btn-rem-bloco-chip',
+                    style: 'font-size: 0.55rem;',
+                    'data-bloco': b,
+                    title: 'Remover bloco ' + b
+                })
+            );
+        }).join('');
+        jQuery('#lanc-blocos-chips').html(chips);
+    }
+
     findItem(noId)
     {
         return this.itensGrade.find(function(i) { return Number(i.no_id) === Number(noId); }) || null;
     }
 
-    getValorAtual(item)
+    /**
+     * Retorna o estado efetivo atual (original + alterações não salvas) de uma linha folha.
+     */
+    getEstadoLinha(item)
     {
-        let alt = this.alteracoes[String(item.no_id)];
-        return alt && alt.valor_mes !== undefined ? Number(alt.valor_mes) : Number(item.valor_mes || 0);
-    }
+        let alt = this.alteracoes[String(item.no_id)] || null;
+        let qtdTotal = (alt && alt.quantidade_total !== undefined) ? Number(alt.quantidade_total) : Number(item.quantidade_total || 0);
+        let qtdDiv = (alt && alt.qtd_divisao !== undefined) ? Math.max(0.0001, Number(alt.qtd_divisao)) : Math.max(0.0001, Number(item.qtd_divisao || 1));
+        let qtdPrev = qtdTotal / qtdDiv;
+        let qtdReal = (alt && alt.qtd_por_apto_real !== undefined) ? Number(alt.qtd_por_apto_real) : Number(item.qtd_por_apto_real !== undefined ? item.qtd_por_apto_real : qtdPrev);
 
-    getObsAtual(item)
-    {
-        let alt = this.alteracoes[String(item.no_id)];
-        return alt && alt.observacoes !== undefined ? alt.observacoes : (item.observacoes || '');
+        let blocos = {};
+        let totalAptosMes = 0;
+        let baseBlocos = (alt && alt.blocos) ? alt.blocos : (item.blocos_mes || {});
+        this.blocos.forEach(function(b)
+        {
+            let v = Number(baseBlocos[b] || 0);
+            blocos[b] = v;
+            totalAptosMes += v;
+        });
+
+        let totalAptosAnt = Number(item.total_aptos_anterior || 0);
+        let totalAptosAcum = totalAptosAnt + totalAptosMes;
+        let producaoQtdMes = qtdReal * totalAptosMes;
+        let producaoQtdAnt = Number(item.producao_qtd_anterior || 0);
+        let producaoQtdAcum = producaoQtdAnt + producaoQtdMes;
+
+        let orc = Number(item.valor_orcado || 0);
+        let valorMes = 0;
+        if (qtdTotal > 0 && orc > 0)
+        {
+            valorMes = Math.round((producaoQtdMes / qtdTotal) * orc * 100) / 100;
+        }
+        else if (qtdDiv > 0 && orc > 0)
+        {
+            valorMes = Math.round((totalAptosMes / qtdDiv) * orc * 100) / 100;
+        }
+        else
+        {
+            valorMes = Number(item.valor_mes || 0);
+        }
+
+        return {
+            quantidade_total: qtdTotal,
+            qtd_divisao: qtdDiv,
+            qtd_por_apto_prev: qtdPrev,
+            qtd_por_apto_real: qtdReal,
+            blocos: blocos,
+            total_aptos_mes: totalAptosMes,
+            total_aptos_acum: totalAptosAcum,
+            producao_qtd_mes: producaoQtdMes,
+            producao_qtd_acum: producaoQtdAcum,
+            valor_mes: valorMes
+        };
     }
 
     registrarAlteracao(item, patch)
     {
         let key = String(item.no_id);
+        let est = this.getEstadoLinha(item);
         let cur = this.alteracoes[key] || {
             no_id: item.no_id,
-            valor_mes: Number(item.valor_mes || 0),
+            quantidade_total: est.quantidade_total,
+            qtd_divisao: est.qtd_divisao,
+            qtd_por_apto_real: est.qtd_por_apto_real,
+            blocos: Object.assign({}, est.blocos),
             observacoes: item.observacoes || ''
         };
         this.alteracoes[key] = Object.assign(cur, patch);
         this.atualizarBarraRodape();
+    }
+
+    atualizarCalculosLinha($row, item)
+    {
+        let est = this.getEstadoLinha(item);
+        $row.find('.lanc-cell-prev').text(this.formatQty(est.qtd_por_apto_prev));
+        $row.find('.lanc-cell-total-aptos').text(this.formatQty(est.total_aptos_acum));
+        $row.find('.lanc-cell-prod-acum').text(this.formatQty(est.producao_qtd_acum));
+        $row.toggleClass('lanc-row-dirty', !!this.alteracoes[String(item.no_id)]);
     }
 
     /**
@@ -425,7 +598,6 @@ class ProducaoLancamentoView extends View
             ProducaoView.ultimaObraId = this.obraIdSelecionada;
             jQuery('#lanc-obra-select').val(String(this.obraIdSelecionada));
 
-            // Sugere a competência mais recente da obra caso ainda não tenha sido escolhida
             if (!ProducaoLancamentoView.ultimaCompetencia)
             {
                 let comps = await AppApi.get('producao/competencias', { obra_id: this.obraIdSelecionada });
@@ -460,23 +632,9 @@ class ProducaoLancamentoView extends View
                 obra_id: this.obraIdSelecionada,
                 competencia: this.competencia
             });
+            this.blocos = (res && Array.isArray(res.blocos) && res.blocos.length) ? res.blocos : ['BL 1'];
             this.itensGrade = (res && Array.isArray(res.itens)) ? res.itens : [];
             this.alteracoes = {};
-
-            // Preenche responsável se algum lançamento do mês já informar
-            let respEncontrado = '';
-            for (let i = 0; i < this.itensGrade.length; i++)
-            {
-                if (this.itensGrade[i].responsavel && this.itensGrade[i].responsavel !== 'Sistema (Base Inicial)')
-                {
-                    respEncontrado = this.itensGrade[i].responsavel;
-                    break;
-                }
-            }
-            if (respEncontrado && !jQuery('#lanc-responsavel').val())
-            {
-                jQuery('#lanc-responsavel').val(respEncontrado);
-            }
 
             this.popularSelectFrentes();
             this.renderKpis();
@@ -498,9 +656,9 @@ class ProducaoLancamentoView extends View
             if (self.filtroCategoria !== 'todas' && it.categoria !== self.filtroCategoria) { return; }
             if (!it.frente_id || seen[String(it.frente_id)]) { return; }
             seen[String(it.frente_id)] = true;
-            let prefixo = it.categoria === 'infra' ? 'INF · ' : 'HAB · ';
+            let prefixo = self.filtroCategoria === 'todas' ? (it.categoria === 'infra' ? 'INF · ' : 'HAB · ') : '';
             let label = prefixo + (it.frente_codigo ? it.frente_codigo + ' - ' : '') + it.frente_nome;
-            if (label.length > 48) { label = label.substring(0, 45) + '...'; }
+            if (label.length > 44) { label = label.substring(0, 41) + '...'; }
             let attrs = { value: String(it.frente_id) };
             if (String(it.frente_id) === String(self.filtroFrenteId)) { attrs.selected = 'selected'; }
             opts.push(UI.element('option', attrs, AppApi.esc(label)));
@@ -509,7 +667,7 @@ class ProducaoLancamentoView extends View
     }
 
     /**
-     * Calcula os 4 KPIs em tempo real considerando valores digitados na grade.
+     * Calcula os 4 KPIs em tempo real a partir dos lançamentos por bloco na grade.
      */
     renderKpis()
     {
@@ -522,11 +680,12 @@ class ProducaoLancamentoView extends View
 
         this.itensGrade.forEach(function(it)
         {
-            let vMes = self.getValorAtual(it);
+            if (it.is_parent) { return; }
+            let est = self.getEstadoLinha(it);
             totalOrcado += Number(it.valor_orcado || 0);
             totalAnt += Number(it.acumulado_anterior || 0);
-            totalMes += vMes;
-            if (vMes > 0) { qtdApontados++; }
+            totalMes += est.valor_mes;
+            if (est.total_aptos_mes > 0 || est.valor_mes > 0) { qtdApontados++; }
         });
 
         let novoAcum = totalAnt + totalMes;
@@ -539,21 +698,21 @@ class ProducaoLancamentoView extends View
                 value: UI.span('producao-kpi-value-fluid producao-sensitive d-block', AppApi.formatMoeda(totalMes)),
                 icon: 'bi-pencil-square',
                 tone: 'warning',
-                subtitle: qtdApontados + ' atividade(s) apontada(s) no mês'
+                subtitle: qtdApontados + ' tarefa(s) apontada(s) nos blocos'
             })) +
             UI.div('col-6 col-xl-3', r.kpiCard({
                 label: 'Acumulado Anterior',
                 value: UI.span('producao-kpi-value-fluid producao-sensitive d-block', AppApi.formatMoeda(totalAnt)),
                 icon: 'bi-clock-history',
                 tone: 'navy',
-                subtitle: 'Produção consolidada antes de ' + AppApi.formatCompetencia(this.competencia)
+                subtitle: 'Consolidado antes de ' + AppApi.formatCompetencia(this.competencia)
             })) +
             UI.div('col-6 col-xl-3', r.kpiCard({
                 label: 'Acumulado até ' + AppApi.formatCompetencia(this.competencia),
                 value: UI.span('producao-kpi-value-fluid producao-sensitive d-block', AppApi.formatMoeda(novoAcum)),
                 icon: 'bi-cash-stack',
                 tone: 'info',
-                subtitle: 'Orçamento total: ' + AppApi.formatMoeda(totalOrcado)
+                subtitle: 'Orçamento da obra: ' + AppApi.formatMoeda(totalOrcado)
             })) +
             UI.div('col-6 col-xl-3', r.kpiCard({
                 label: 'Avanço Acumulado no Mês',
@@ -572,7 +731,7 @@ class ProducaoLancamentoView extends View
     {
         let qtdAlt = Object.keys(this.alteracoes).length;
         let txt = qtdAlt > 0
-            ? (qtdAlt + ' atividade(s) alterada(s) aguardando gravação')
+            ? (qtdAlt + ' linha(s) alterada(s) aguardando gravação')
             : 'Nenhuma alteração pendente';
         jQuery('#lanc-sticky-dirty')
             .text(txt)
@@ -580,169 +739,219 @@ class ProducaoLancamentoView extends View
             .toggleClass('text-muted', qtdAlt === 0);
     }
 
-    atualizarCelulaAcumulado($row, item)
-    {
-        let vMes = this.getValorAtual(item);
-        let novoAcum = Number(item.acumulado_anterior || 0) + vMes;
-        let pct = item.valor_orcado > 0 ? (novoAcum / item.valor_orcado) * 100 : 0;
-        let clsPct = pct > 100.05 ? 'text-warning fw-bold' : (pct >= 99.95 ? 'text-success fw-bold' : 'text-muted');
-        $row.find('.lanc-cell-acum-val').text(AppApi.formatMoeda(novoAcum));
-        $row.find('.lanc-cell-acum-pct').text(AppApi.formatNota(pct)).attr('class', 'lanc-cell-acum-pct small d-block producao-tabular ' + clsPct);
-        $row.toggleClass('table-warning', !!this.alteracoes[String(item.no_id)]);
-    }
-
     /**
-     * Renderiza a tabela interativa de lançamento mensal.
+     * Renderiza a Grade de Lançamento no formato exato da planilha Excel de engenharia.
      */
     renderGrade()
     {
         let r = UI.getRenderer();
         let self = this;
 
-        let filtrados = this.itensGrade.filter(function(it)
+        // Filtra mantendo os grupos pais visíveis quando algum filho combina com o filtro
+        let escopoItens = this.itensGrade.filter(function(it)
         {
             if (self.filtroCategoria !== 'todas' && it.categoria !== self.filtroCategoria) { return false; }
             if (self.filtroFrenteId && String(it.frente_id) !== String(self.filtroFrenteId)) { return false; }
-
-            let vMes = self.getValorAtual(it);
-            if (self.filtroModo === 'com_valor' && vMes <= 0) { return false; }
-            if (self.filtroModo === 'com_saldo' && (it.valor_orcado <= 0 || (it.acumulado_anterior + vMes) >= it.valor_orcado)) { return false; }
-            if (self.filtroModo === 'alterados' && !self.alteracoes[String(it.no_id)]) { return false; }
-
-            if (self.filtroBusca)
-            {
-                let hay = ((it.codigo || '') + ' ' + (it.codigo_composicao || '') + ' ' + (it.nome || '') + ' ' + (it.frente_nome || '')).toLowerCase();
-                if (hay.indexOf(self.filtroBusca) === -1) { return false; }
-            }
             return true;
         });
 
-        let visiveis = filtrados.slice(0, this.limiteExibicao);
+        let folhaVisivel = {};
+        let folhasCount = 0;
+        escopoItens.forEach(function(it)
+        {
+            if (it.is_parent) { return; }
+            let est = self.getEstadoLinha(it);
+            if (self.filtroModo === 'com_valor' && est.total_aptos_mes <= 0 && est.valor_mes <= 0) { return; }
+            if (self.filtroModo === 'alterados' && !self.alteracoes[String(it.no_id)]) { return; }
+            if (self.filtroBusca)
+            {
+                let hay = ((it.codigo || '') + ' ' + (it.codigo_composicao || '') + ' ' + (it.nome || '') + ' ' + (it.frente_nome || '')).toLowerCase();
+                if (hay.indexOf(self.filtroBusca) === -1) { return; }
+            }
+            folhaVisivel[String(it.no_id)] = true;
+            folhasCount++;
+        });
+
+        // Marca ancestrais de folhas visíveis para manter cabeçalhos de grupo (01, 01.01, 01.02)
+        let byId = {};
+        escopoItens.forEach(function(it) { byId[String(it.no_id)] = it; });
+        let grupoVisivel = {};
+        Object.keys(folhaVisivel).forEach(function(fid)
+        {
+            let cur = byId[fid];
+            let g = 0;
+            while (cur && cur.parent_id && g < 20)
+            {
+                grupoVisivel[String(cur.parent_id)] = true;
+                cur = byId[String(cur.parent_id)];
+                g++;
+            }
+        });
+
+        let linhasFiltradas = escopoItens.filter(function(it)
+        {
+            if (it.is_parent)
+            {
+                return (self.filtroBusca === '' && self.filtroModo === 'todos') ? true : !!grupoVisivel[String(it.no_id)];
+            }
+            return !!folhaVisivel[String(it.no_id)];
+        });
+
+        let visiveis = linhasFiltradas.slice(0, this.limiteExibicao);
+        let totalCols = 10 + this.blocos.length;
+
+        // Cabeçalho estilo planilha Excel com abas (Habitação | Infra | Todas) e botão "+ Blocos"
+        let abasExcel = UI.div(
+            'producao-scope-segmented',
+            UI.element('button', { type: 'button', class: 'producao-scope-btn btn-lanc-aba' + (this.filtroCategoria === 'habitacao' ? ' is-active' : ''), 'data-cat': 'habitacao' }, 'Habitação') +
+            UI.element('button', { type: 'button', class: 'producao-scope-btn btn-lanc-aba' + (this.filtroCategoria === 'infra' ? ' is-active' : ''), 'data-cat': 'infra' }, 'Infra') +
+            UI.element('button', { type: 'button', class: 'producao-scope-btn btn-lanc-aba' + (this.filtroCategoria === 'todas' ? ' is-active' : ''), 'data-cat': 'todas' }, 'Todas')
+        );
+
+        let cardHeaderActions =
+            abasExcel +
+            UI.button('btn-lanc-config-blocos', UI.icon('bi-columns-gap', 'me-1') + 'Blocos (' + this.blocos.length + ')', 'btn-outline-secondary btn-sm', { title: 'Adicionar ou remover colunas de blocos (BL 1, BL 2...)' }) +
+            r.statusBadge(folhasCount + ' tarefa(s)', 'secondary', 'producao-count-pill');
 
         if (!visiveis.length)
         {
-            let emptyMsg = !this.itensGrade.length
-                ? 'Nenhuma atividade cadastrada nesta obra. Cadastre itens ou importe uma planilha em Produção.'
-                : 'Nenhuma atividade corresponde aos filtros selecionados.';
             jQuery('#lanc-grade-container').html(
                 r.card(
                     UI.icon('bi-table', 'me-1') + 'Grade de Lançamento — ' + AppApi.formatCompetencia(this.competencia, true),
-                    r.emptyState('bi-clipboard-data', emptyMsg)
+                    r.emptyState('bi-clipboard-data', 'Nenhuma atividade encontrada para esta aba ou filtro.'),
+                    '',
+                    '',
+                    cardHeaderActions
                 )
             );
             return;
         }
 
+        // Cabeçalho de 2 linhas exatamente igual à planilha da foto
+        let blocosSubTh = this.blocos.map(function(b)
+        {
+            return UI.th(AppApi.esc(b), 'text-center lanc-th-sub');
+        }).join('');
+
+        let theadHtml = UI.thead(
+            UI.tr(
+                UI.th('ITEM', 'text-center', { rowspan: '2' }) +
+                UI.th('COMP.', 'text-center', { rowspan: '2' }) +
+                UI.th('DESCRIÇÃO DA TAREFA', 'text-start', { rowspan: '2' }) +
+                UI.th('UND.', 'text-center', { rowspan: '2' }) +
+                UI.th('QUANT. TOTAL', 'text-end', { rowspan: '2' }) +
+                UI.th('QUANTIDADE POR APTO', 'text-center lanc-th-group', { colspan: '2' }) +
+                UI.th('QTDE PARA DIVISÃO', 'text-end', { rowspan: '2' }) +
+                UI.th('BLOCOS', 'text-center lanc-th-group', { colspan: String(this.blocos.length) }) +
+                UI.th('TOTAL APTOS', 'text-end', { rowspan: '2' }) +
+                UI.th('PRODUÇÃO ACUMULADA', 'text-end', { rowspan: '2' })
+            ) +
+            UI.tr(
+                UI.th('PREV.', 'text-end lanc-th-sub') +
+                UI.th('REAL', 'text-end lanc-th-sub') +
+                blocosSubTh
+            )
+        );
+
         let rowsHtml = visiveis.map(function(it)
         {
-            let vMes = self.getValorAtual(it);
-            let obs = self.getObsAtual(it);
-            let orc = Number(it.valor_orcado || 0);
-            let ant = Number(it.acumulado_anterior || 0);
-            let pctAnt = orc > 0 ? (ant / orc) * 100 : 0;
-            let pctMes = orc > 0 ? Math.round((vMes / orc) * 1000) / 10 : 0;
-            let novoAcum = ant + vMes;
-            let pctNovo = orc > 0 ? (novoAcum / orc) * 100 : 0;
-            let clsNovoPct = pctNovo > 100.05 ? 'text-warning fw-bold' : (pctNovo >= 99.95 ? 'text-success fw-bold' : 'text-muted');
+            // Linha de Grupo / Macro Frente (01, 01.01, 01.02) sombreada como na planilha Excel
+            if (it.is_parent)
+            {
+                let grpCls = it.nivel === 0 ? 'lanc-sheet-group-0' : 'lanc-sheet-group-1';
+                return UI.tr(
+                    UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item fw-bold') +
+                    UI.td('', 'lanc-col-comp') +
+                    UI.td(AppApi.esc(it.nome || ''), 'fw-bold text-uppercase', { colspan: String(totalCols - 2) }),
+                    grpCls
+                );
+            }
+
+            let est = self.getEstadoLinha(it);
             let isDirty = !!self.alteracoes[String(it.no_id)];
 
-            let catTone = it.categoria === 'infra' ? 'info' : 'navy';
-            let catTxt = it.categoria === 'infra' ? 'Infra' : 'Habitação';
+            let inputQtdTotal = UI.element('input', {
+                type: 'number',
+                step: '0.01',
+                min: '0',
+                class: 'lanc-sheet-input lanc-in-qtd-total',
+                'data-no-id': String(it.no_id),
+                'data-col-nav': 'qtd_total',
+                value: est.quantidade_total.toFixed(2)
+            });
 
-            let itemCol =
-                UI.span('producao-task-code', it.codigo ? AppApi.esc(it.codigo) : ('#' + it.no_id)) +
-                (it.codigo_composicao ? UI.span('producao-task-comp', AppApi.esc(it.codigo_composicao)) : '');
+            let inputReal = UI.element('input', {
+                type: 'number',
+                step: '0.01',
+                min: '0',
+                class: 'lanc-sheet-input lanc-in-real',
+                'data-no-id': String(it.no_id),
+                'data-col-nav': 'real',
+                value: est.qtd_por_apto_real.toFixed(2)
+            });
 
-            let descCol =
-                UI.div('fw-semibold text-dark small', AppApi.esc(it.nome)) +
-                UI.div('d-flex align-items-center gap-1 mt-1',
-                    r.statusBadge(catTxt, catTone, 'producao-count-pill') +
-                    UI.small(AppApi.esc(it.frente_nome || ''), 'text-muted text-truncate') +
-                    (it.unidade ? UI.span('badge bg-light text-dark border', AppApi.esc(it.unidade)) : '')
-                );
+            let inputDiv = UI.element('input', {
+                type: 'number',
+                step: '0.01',
+                min: '0.01',
+                class: 'lanc-sheet-input lanc-in-divisao',
+                'data-no-id': String(it.no_id),
+                'data-col-nav': 'divisao',
+                value: est.qtd_divisao.toFixed(2)
+            });
 
-            let antCol =
-                UI.div('producao-sensitive producao-tabular fw-medium text-dark', AppApi.formatMoeda(ant)) +
-                UI.small(AppApi.formatNota(pctAnt), 'text-muted producao-tabular');
-
-            let inputValGroup = UI.div(
-                'input-group input-group-sm',
-                UI.element('input', {
+            let blocosCells = self.blocos.map(function(b)
+            {
+                let vBloco = Number(est.blocos[b] || 0);
+                let vAnt = Number((it.blocos_anterior && it.blocos_anterior[b]) || 0);
+                let inp = UI.element('input', {
                     type: 'number',
                     step: '0.01',
                     min: '0',
-                    class: 'form-control form-control-sm text-end producao-tabular lanc-input-valor',
+                    class: 'lanc-sheet-input lanc-in-bloco',
                     'data-no-id': String(it.no_id),
-                    value: vMes > 0 ? vMes.toFixed(2) : '0'
-                }) +
-                UI.button('', UI.icon('bi-check2-all'), 'btn-outline-success btn-sm btn-lanc-completar-saldo', {
-                    'data-no-id': String(it.no_id),
-                    title: 'Completar saldo restante para 100%'
-                }) +
-                UI.button('', UI.icon('bi-x-lg'), 'btn-outline-secondary btn-sm btn-lanc-zerar-linha', {
-                    'data-no-id': String(it.no_id),
-                    title: 'Zerar valor deste mês'
-                })
-            );
+                    'data-bloco': b,
+                    'data-col-nav': 'bloco_' + b,
+                    value: vBloco.toFixed(2)
+                });
+                let hint = vAnt > 0
+                    ? UI.span('lanc-bloco-ant-hint', 'ant: ' + self.formatQty(vAnt))
+                    : '';
+                return UI.td(inp + hint, 'lanc-col-bloco');
+            }).join('');
 
-            let inputPct = UI.element('input', {
-                type: 'number',
-                step: '0.1',
-                min: '0',
-                class: 'form-control form-control-sm text-end producao-tabular lanc-input-pct',
-                'data-no-id': String(it.no_id),
-                value: String(pctMes),
-                disabled: orc <= 0 ? 'disabled' : false
-            });
-
-            let acumCol =
-                UI.div('lanc-cell-acum-val producao-sensitive producao-tabular fw-semibold text-dark', AppApi.formatMoeda(novoAcum)) +
-                UI.span('lanc-cell-acum-pct small d-block producao-tabular ' + clsNovoPct, AppApi.formatNota(pctNovo));
-
-            let inputObs = UI.element('input', {
-                type: 'text',
-                class: 'form-control form-control-sm lanc-input-obs',
-                'data-no-id': String(it.no_id),
-                placeholder: 'Obs. do mês...',
-                value: obs
-            });
+            let pctEquiv = est.quantidade_total > 0 ? (est.producao_qtd_acum / est.quantidade_total) * 100 : 0;
+            let titleAcum = 'Avanço físico: ' + AppApi.formatNota(pctEquiv) + (it.valor_orcado > 0 ? ' · Orçado: ' + AppApi.formatMoeda(it.valor_orcado) : '');
 
             return UI.tr(
-                UI.td(itemCol) +
-                UI.td(descCol) +
-                UI.td(UI.span('producao-sensitive producao-tabular text-muted', AppApi.formatMoeda(orc)), 'text-end') +
-                UI.td(antCol, 'text-end') +
-                UI.td(inputValGroup, '', { style: 'min-width: 190px;' }) +
-                UI.td(inputPct, '', { style: 'width: 92px;' }) +
-                UI.td(acumCol, 'text-end') +
-                UI.td(inputObs, '', { style: 'min-width: 150px;' }),
-                isDirty ? 'table-warning' : ''
+                UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item') +
+                UI.td(AppApi.esc(it.codigo_composicao || ''), 'lanc-col-comp text-center') +
+                UI.td(AppApi.esc(it.nome || ''), 'lanc-col-desc') +
+                UI.td(AppApi.esc(it.unidade || ''), 'lanc-col-und text-center') +
+                UI.td(inputQtdTotal, 'lanc-col-num') +
+                UI.td(UI.span('lanc-cell-prev producao-tabular', self.formatQty(est.qtd_por_apto_prev)), 'lanc-col-num text-end') +
+                UI.td(inputReal, 'lanc-col-num lanc-col-real') +
+                UI.td(inputDiv, 'lanc-col-num') +
+                blocosCells +
+                UI.td(UI.span('lanc-cell-total-aptos producao-tabular fw-semibold', self.formatQty(est.total_aptos_acum)), 'lanc-col-num text-end') +
+                UI.td(UI.span('lanc-cell-prod-acum producao-tabular fw-bold', self.formatQty(est.producao_qtd_acum), { title: titleAcum }), 'lanc-col-num text-end'),
+                'lanc-sheet-task-row' + (isDirty ? ' lanc-row-dirty' : '')
             );
         }).join('');
 
-        let restantes = filtrados.length - visiveis.length;
+        let restantes = linhasFiltradas.length - visiveis.length;
         let pagHtml = restantes > 0
             ? UI.div('d-flex align-items-center justify-content-center gap-2 mt-2',
-                UI.button('btn-lanc-mais', UI.icon('bi-plus-circle', 'me-1') + 'Mostrar mais (' + Math.min(30, restantes) + ')', 'btn-outline-primary btn-sm') +
-                UI.button('btn-lanc-todos', 'Mostrar todas (' + filtrados.length + ')', 'btn-outline-secondary btn-sm')
+                UI.button('btn-lanc-mais', UI.icon('bi-plus-circle', 'me-1') + 'Mostrar mais (' + Math.min(100, restantes) + ')', 'btn-outline-primary btn-sm') +
+                UI.button('btn-lanc-todos', 'Mostrar todas as linhas (' + linhasFiltradas.length + ')', 'btn-outline-secondary btn-sm')
             )
             : '';
 
         let tableHtml = UI.div(
-            'producao-tasks-scroll',
+            'lanc-sheet-scroll',
             UI.table(
-                UI.thead(UI.tr(
-                    UI.th('Item') +
-                    UI.th('Atividade / Frente') +
-                    UI.th('Orçado', 'text-end') +
-                    UI.th('Acum. Anterior', 'text-end') +
-                    UI.th('Produção no Mês (R$)') +
-                    UI.th('% Mês', 'text-end') +
-                    UI.th('Novo Acum.', 'text-end') +
-                    UI.th('Observações')
-                )) +
-                UI.tbody(rowsHtml),
-                'table table-sm table-hover align-middle producao-tasks-table'
+                theadHtml + UI.tbody(rowsHtml),
+                'table table-bordered table-sm align-middle lanc-sheet-table mb-0'
             )
         );
 
@@ -751,14 +960,14 @@ class ProducaoLancamentoView extends View
             tableHtml + pagHtml,
             '',
             '',
-            r.statusBadge(filtrados.length + ' atividade(s)', 'secondary', 'producao-count-pill')
+            cardHeaderActions
         );
 
         jQuery('#lanc-grade-container').html(cardHtml);
     }
 
     /**
-     * Persiste todos os itens alterados (ou todos com lançamento no mês) via POST /lancamentos/lote.
+     * Persiste todos os itens alterados (quantidades + lançamentos por bloco) via POST /lancamentos/lote.
      */
     async salvarLote()
     {
@@ -769,12 +978,28 @@ class ProducaoLancamentoView extends View
             return;
         }
 
+        let self = this;
+        let itensPayload = keys.map(function(k)
+        {
+            let alt = self.alteracoes[k];
+            let orig = self.findItem(alt.no_id);
+            let est = orig ? self.getEstadoLinha(orig) : null;
+            return {
+                no_id: Number(alt.no_id),
+                quantidade_total: est ? est.quantidade_total : Number(alt.quantidade_total || 0),
+                qtd_divisao: est ? est.qtd_divisao : Number(alt.qtd_divisao || 1),
+                qtd_por_apto_real: est ? est.qtd_por_apto_real : Number(alt.qtd_por_apto_real || 0),
+                blocos: est ? est.blocos : (alt.blocos || {}),
+                observacoes: alt.observacoes || ''
+            };
+        });
+
         let payload = {
             obra_id: Number(this.obraIdSelecionada),
             competencia: this.competencia,
             data_lancamento: String(jQuery('#lanc-data').val() || AppApi.todayIso()),
             responsavel: String(jQuery('#lanc-responsavel').val() || '').trim(),
-            itens: keys.map(function(k) { return this.alteracoes[k]; }.bind(this))
+            itens: itensPayload
         };
 
         try

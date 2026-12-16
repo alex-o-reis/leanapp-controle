@@ -24,4 +24,7 @@ trait ProducaoNoTrait
     public $VALOR_MEDIDO_ACUMULADO = 0.00;
     public $VALOR_MEDIDO_MES = 0.00;
     public $COMPETENCIA;
+    public $QUANTIDADE_TOTAL = 0.0000;
+    public $QTD_DIVISAO = 1.0000;
+    public $QTD_POR_APTO_REAL;
 }

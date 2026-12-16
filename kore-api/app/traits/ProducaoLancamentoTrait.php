@@ -17,4 +17,7 @@ trait ProducaoLancamentoTrait
     public $OBSERVACOES;
     public $CREATED_AT;
     public $UPDATED_AT;
+    public $BLOCOS_JSON;
+    public $TOTAL_APTOS_MES = 0.0000;
+    public $PRODUCAO_QTD_MES = 0.0000;
 }

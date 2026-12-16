@@ -740,49 +740,132 @@ class AppDemoStore
                 let obraId = Number((data && data.obra_id) || 0);
                 let comp = String((data && data.competencia) || '2026-11');
                 let cat = String((data && data.categoria) || '').toLowerCase();
-                let nosObra = db.producao_nos.filter(function(n) { return Number(n.obra_id) === obraId; });
-                let parentIds = {};
-                nosObra.forEach(function(n) { if (n.parent_id) { parentIds[Number(n.parent_id)] = true; } });
-                let lancsObra = (db.producao_lancamentos || []).filter(function(l) { return Number(l.obra_id) === obraId; });
+                let obra = db.obras.find(function(o) { return Number(o.id) === obraId; });
+                let blocos = ['BL 1'];
+                if (obra && Array.isArray(obra.blocos_config) && obra.blocos_config.length)
+                {
+                    blocos = obra.blocos_config.slice();
+                }
 
-                let itens = [];
+                let nosObra = db.producao_nos.filter(function(n) { return Number(n.obra_id) === obraId; })
+                    .sort(function(a, b)
+                    {
+                        if (a.categoria !== b.categoria) { return a.categoria.localeCompare(b.categoria); }
+                        return (Number(a.ordem || 0) - Number(b.ordem || 0)) || (Number(a.id) - Number(b.id));
+                    });
+
+                let childrenByParent = {};
+                let parentIds = {};
                 nosObra.forEach(function(n)
                 {
-                    if (parentIds[Number(n.id)]) { return; }
-                    if (cat && cat !== 'todas' && n.categoria !== cat) { return; }
-                    let ant = 0;
-                    let post = 0;
-                    let atual = null;
-                    lancsObra.forEach(function(l)
-                    {
-                        if (Number(l.no_id) !== Number(n.id)) { return; }
-                        if (l.competencia < comp) { ant += Number(l.valor_mes || 0); }
-                        else if (l.competencia === comp) { atual = l; }
-                        else { post += Number(l.valor_mes || 0); }
-                    });
-                    let f = findFrente(obraId, n.id);
-                    itens.push({
-                        no_id: n.id,
-                        obra_id: obraId,
-                        categoria: n.categoria,
-                        frente_id: f ? f.id : null,
-                        frente_codigo: f ? (f.codigo || '') : '',
-                        frente_nome: f ? f.nome : '',
-                        codigo: n.codigo || '',
-                        codigo_composicao: n.codigo_composicao || '',
-                        nome: n.nome,
-                        unidade: n.unidade || '',
-                        valor_orcado: Number(n.valor_orcado || 0),
-                        acumulado_anterior: Math.round(ant * 100) / 100,
-                        acumulado_posterior: Math.round(post * 100) / 100,
-                        lancamento_id: atual ? atual.id : null,
-                        valor_mes: atual ? Number(atual.valor_mes || 0) : 0,
-                        data_lancamento: atual ? (atual.data_lancamento || '') : '',
-                        responsavel: atual ? (atual.responsavel || '') : '',
-                        observacoes: atual ? (atual.observacoes || '') : ''
-                    });
+                    let pid = n.parent_id ? Number(n.parent_id) : 0;
+                    if (!childrenByParent[pid]) { childrenByParent[pid] = []; }
+                    childrenByParent[pid].push(n);
+                    if (pid > 0) { parentIds[pid] = true; }
                 });
-                return { obra_id: obraId, competencia: comp, itens: itens };
+
+                let lancsObra = (db.producao_lancamentos || []).filter(function(l) { return Number(l.obra_id) === obraId; });
+                let itens = [];
+
+                let walk = function(pid, nivel)
+                {
+                    let filhos = childrenByParent[pid] || [];
+                    filhos.forEach(function(n)
+                    {
+                        if (cat && cat !== 'todas' && n.categoria !== cat) { return; }
+                        let isParent = !!parentIds[Number(n.id)];
+                        let ant = 0;
+                        let post = 0;
+                        let aptAnt = 0;
+                        let qtdAnt = 0;
+                        let bAnt = {};
+                        let bMes = {};
+                        blocos.forEach(function(b) { bAnt[b] = 0; bMes[b] = 0; });
+                        let atual = null;
+
+                        lancsObra.forEach(function(l)
+                        {
+                            if (Number(l.no_id) !== Number(n.id)) { return; }
+                            let lBlocos = (l.blocos && typeof l.blocos === 'object') ? l.blocos : {};
+                            if (l.competencia < comp)
+                            {
+                                ant += Number(l.valor_mes || 0);
+                                aptAnt += Number(l.total_aptos_mes || 0);
+                                qtdAnt += Number(l.producao_qtd_mes || 0);
+                                blocos.forEach(function(b) { bAnt[b] += Number(lBlocos[b] || 0); });
+                            }
+                            else if (l.competencia === comp)
+                            {
+                                atual = l;
+                                blocos.forEach(function(b) { bMes[b] = Number(lBlocos[b] || 0); });
+                            }
+                            else
+                            {
+                                post += Number(l.valor_mes || 0);
+                            }
+                        });
+
+                        let qtdTotal = Number(n.quantidade_total || 0);
+                        let qtdDiv = Math.max(0.0001, Number(n.qtd_divisao || 1));
+                        let qtdPrev = qtdTotal / qtdDiv;
+                        let qtdReal = (n.qtd_por_apto_real !== undefined && n.qtd_por_apto_real !== null) ? Number(n.qtd_por_apto_real) : qtdPrev;
+                        let f = findFrente(obraId, n.id);
+
+                        itens.push({
+                            no_id: n.id,
+                            parent_id: n.parent_id ? Number(n.parent_id) : null,
+                            nivel: nivel,
+                            is_parent: isParent,
+                            obra_id: obraId,
+                            categoria: n.categoria,
+                            frente_id: f ? f.id : null,
+                            frente_codigo: f ? (f.codigo || '') : '',
+                            frente_nome: f ? f.nome : '',
+                            codigo: n.codigo || '',
+                            codigo_composicao: n.codigo_composicao || '',
+                            nome: n.nome,
+                            unidade: n.unidade || '',
+                            quantidade_total: Math.round(qtdTotal * 10000) / 10000,
+                            qtd_divisao: Math.round(qtdDiv * 10000) / 10000,
+                            qtd_por_apto_prev: Math.round(qtdPrev * 10000) / 10000,
+                            qtd_por_apto_real: Math.round(qtdReal * 10000) / 10000,
+                            valor_orcado: Number(n.valor_orcado || 0),
+                            blocos_anterior: bAnt,
+                            blocos_mes: bMes,
+                            total_aptos_anterior: Math.round(aptAnt * 10000) / 10000,
+                            total_aptos_mes: atual ? Number(atual.total_aptos_mes || 0) : 0,
+                            producao_qtd_anterior: Math.round(qtdAnt * 10000) / 10000,
+                            producao_qtd_mes: atual ? Number(atual.producao_qtd_mes || 0) : 0,
+                            acumulado_anterior: Math.round(ant * 100) / 100,
+                            acumulado_posterior: Math.round(post * 100) / 100,
+                            lancamento_id: atual ? atual.id : null,
+                            valor_mes: atual ? Number(atual.valor_mes || 0) : 0,
+                            data_lancamento: atual ? (atual.data_lancamento || '') : '',
+                            responsavel: atual ? (atual.responsavel || '') : '',
+                            observacoes: atual ? (atual.observacoes || '') : ''
+                        });
+
+                        if (isParent)
+                        {
+                            walk(Number(n.id), nivel + 1);
+                        }
+                    });
+                };
+
+                walk(0, 0);
+                return { obra_id: obraId, competencia: comp, blocos: blocos, itens: itens };
+            }
+
+            if (m === 'POST' && subAction === 'blocos')
+            {
+                let obraId = Number((data && data.obra_id) || 0);
+                let obra = db.obras.find(function(o) { return Number(o.id) === obraId; });
+                if (!obra) { throw new Error('Obra não encontrada.'); }
+                let blocos = Array.isArray(data && data.blocos) ? data.blocos.map(function(b) { return String(b || '').trim().toUpperCase(); }).filter(Boolean) : ['BL 1'];
+                if (!blocos.length) { blocos = ['BL 1']; }
+                obra.blocos_config = blocos;
+                AppDemoStore.saveDb(db);
+                return { message: 'Configuração de blocos atualizada!', blocos: blocos };
             }
 
             if (m === 'GET' && subAction === 'resumo')
@@ -910,13 +993,32 @@ class AppDemoStore
                     let noId = Number(it.no_id || 0);
                     let no = db.producao_nos.find(function(n) { return Number(n.id) === noId; });
                     if (!no) { return; }
-                    let val = Math.max(0, Math.round(Number(it.valor_mes || 0) * 100) / 100);
+
+                    if (it.quantidade_total !== undefined) { no.quantidade_total = Math.max(0, Number(it.quantidade_total || 0)); }
+                    if (it.qtd_divisao !== undefined) { no.qtd_divisao = Math.max(0.0001, Number(it.qtd_divisao || 1)); }
+                    if (it.qtd_por_apto_real !== undefined) { no.qtd_por_apto_real = Math.max(0, Number(it.qtd_por_apto_real || 0)); }
+
+                    let qtdTotal = Number(no.quantidade_total || 0);
+                    let qtdDiv = Math.max(0.0001, Number(no.qtd_divisao || 1));
+                    let qtdReal = (no.qtd_por_apto_real !== undefined && no.qtd_por_apto_real !== null) ? Number(no.qtd_por_apto_real) : (qtdTotal / qtdDiv);
+
+                    let blocosObj = (it.blocos && typeof it.blocos === 'object') ? it.blocos : {};
+                    let totalAptosMes = 0;
+                    Object.keys(blocosObj).forEach(function(bk) { totalAptosMes += Math.max(0, Number(blocosObj[bk] || 0)); });
+                    let prodQtdMes = Math.round(qtdReal * totalAptosMes * 10000) / 10000;
+
+                    let orc = Number(no.valor_orcado || 0);
+                    let val = 0;
+                    if (qtdTotal > 0 && orc > 0) { val = Math.round((prodQtdMes / qtdTotal) * orc * 100) / 100; }
+                    else if (qtdDiv > 0 && orc > 0) { val = Math.round((totalAptosMes / qtdDiv) * orc * 100) / 100; }
+                    else { val = Math.max(0, Math.round(Number(it.valor_mes || 0) * 100) / 100); }
+
                     let obs = String(it.observacoes || '').trim();
                     let idx = db.producao_lancamentos.findIndex(function(l)
                     {
                         return Number(l.obra_id) === obraId && Number(l.no_id) === noId && l.competencia === comp;
                     });
-                    if (val <= 0 && !obs)
+                    if (totalAptosMes <= 0 && val <= 0 && !obs)
                     {
                         if (idx >= 0)
                         {
@@ -926,13 +1028,13 @@ class AppDemoStore
                         }
                         return;
                     }
-                    let orc = Number(no.valor_orcado || 0);
-                    let pct = orc > 0 ? Math.round((val / orc) * 10000) / 100 : 0;
+                    let pct = orc > 0 ? Math.round((val / orc) * 10000) / 100 : (qtdTotal > 0 ? Math.round((prodQtdMes / qtdTotal) * 10000) / 100 : 0);
                     if (idx >= 0)
                     {
                         db.producao_lancamentos[idx] = Object.assign({}, db.producao_lancamentos[idx], {
-                            valor_mes: val, percentual_mes: pct, data_lancamento: dataLanc,
-                            responsavel: it.responsavel || resp, observacoes: obs
+                            valor_mes: val, percentual_mes: pct, blocos: blocosObj,
+                            total_aptos_mes: totalAptosMes, producao_qtd_mes: prodQtdMes,
+                            data_lancamento: dataLanc, responsavel: it.responsavel || resp, observacoes: obs
                         });
                     }
                     else
@@ -940,8 +1042,9 @@ class AppDemoStore
                         db.producao_lancamentos.push({
                             id: db.seq.producao_lancamentos++,
                             obra_id: obraId, no_id: noId, competencia: comp,
-                            valor_mes: val, percentual_mes: pct, data_lancamento: dataLanc,
-                            responsavel: it.responsavel || resp, observacoes: obs
+                            valor_mes: val, percentual_mes: pct, blocos: blocosObj,
+                            total_aptos_mes: totalAptosMes, producao_qtd_mes: prodQtdMes,
+                            data_lancamento: dataLanc, responsavel: it.responsavel || resp, observacoes: obs
                         });
                     }
                     salvos++;

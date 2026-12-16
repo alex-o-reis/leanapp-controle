@@ -228,7 +228,7 @@ class ProducaoImportService
         map.composicao = pickBest(function(l)
         {
             let h = l.normRaw || l.norm;
-            if (h === 'composicao' || h === 'codigo composicao' || h === 'cod composicao' || h === 'cod comp') { return 100; }
+            if (h === 'composicao' || h === 'comp' || h === 'codigo composicao' || h === 'cod composicao' || h === 'cod comp') { return 100; }
             if (h.indexOf('composicao') !== -1 || h.indexOf('insumo') !== -1) { return 80; }
             return 0;
         });
@@ -260,6 +260,29 @@ class ProducaoImportService
         {
             let h = l.normRaw || l.norm;
             if (h === 'unid' || h === 'unidade' || h === 'un' || h === 'und') { return 100; }
+            return 0;
+        });
+
+        // Colunas físico-quantitativas da grade (QUANT. TOTAL, QTDE PARA DIVISÃO, REAL)
+        map.quantidade_total = pickBest(function(l)
+        {
+            let h = l.norm;
+            if (h === 'quant total' || h === 'qtd total' || h === 'qtde total' || h === 'quantidade total' || h === 'quant orc' || h === 'qtd orcada') { return 100; }
+            if ((h.indexOf('quant') !== -1 || h.indexOf('qtd') !== -1) && h.indexOf('total') !== -1) { return 90; }
+            return 0;
+        });
+
+        map.qtd_divisao = pickBest(function(l)
+        {
+            let h = l.norm;
+            if (h.indexOf('divisao') !== -1) { return 100; }
+            return 0;
+        });
+
+        map.qtd_por_apto_real = pickBest(function(l)
+        {
+            let h = l.norm;
+            if ((h.indexOf('apto') !== -1 && h.indexOf('real') !== -1) || l.normRaw === 'real') { return 100; }
             return 0;
         });
 
@@ -556,6 +579,12 @@ class ProducaoImportService
                 let frenteTexto = map.frente !== undefined ? String(row[map.frente] !== undefined ? row[map.frente] : '').trim() : '';
                 let composicao = map.composicao !== undefined ? String(row[map.composicao] !== undefined ? row[map.composicao] : '').trim() : '';
                 let unidade = map.unidade !== undefined ? String(row[map.unidade] !== undefined ? row[map.unidade] : '').trim().toUpperCase() : '';
+                let qtdTotal = map.quantidade_total !== undefined ? ProducaoImportService.parseNumeric(row[map.quantidade_total]) : 0;
+                let qtdDiv = map.qtd_divisao !== undefined ? ProducaoImportService.parseNumeric(row[map.qtd_divisao]) : 1;
+                if (qtdDiv <= 0) { qtdDiv = 1; }
+                let qtdReal = map.qtd_por_apto_real !== undefined && String(row[map.qtd_por_apto_real] || '').trim() !== ''
+                    ? ProducaoImportService.parseNumeric(row[map.qtd_por_apto_real])
+                    : (qtdTotal > 0 ? Math.round((qtdTotal / qtdDiv) * 10000) / 10000 : 0);
                 let orcado = map.orcado !== undefined ? ProducaoImportService.parseNumeric(row[map.orcado]) : 0;
                 let medido = map.medido !== undefined ? ProducaoImportService.parseNumeric(row[map.medido]) : 0;
                 let mes = map.mes !== undefined ? ProducaoImportService.parseNumeric(row[map.mes]) : 0;
@@ -576,6 +605,9 @@ class ProducaoImportService
                     codigo_composicao: composicao,
                     nome: nome,
                     unidade: unidade.substring(0, 20),
+                    quantidade_total: qtdTotal,
+                    qtd_divisao: qtdDiv,
+                    qtd_por_apto_real: qtdReal,
                     valor_orcado: orcado,
                     valor_medido_acumulado: medido,
                     valor_medido_mes: mes,
@@ -713,6 +745,9 @@ class ProducaoImportService
                 codigo_composicao: r.codigo_composicao,
                 nome: r.nome,
                 unidade: r.unidade,
+                quantidade_total: r.quantidade_total || 0,
+                qtd_divisao: r.qtd_divisao || 1,
+                qtd_por_apto_real: r.qtd_por_apto_real || 0,
                 valor_orcado: r.valor_orcado,
                 valor_medido_acumulado: r.valor_medido_acumulado,
                 valor_medido_mes: r.valor_medido_mes,

@@ -90,8 +90,8 @@ class Lancamentos extends Controller
     }
 
     /**
-     * Retorna a grade completa de atividades finais de uma obra para lançamento na competência informada,
-     * trazendo o acumulado anterior, o lançamento já salvo no mês e o orçamento de cada item.
+     * Retorna a grade hierárquica completa (grupos + tarefas) no formato da planilha de engenharia:
+     * ITEM | COMP. | DESCRIÇÃO DA TAREFA | UND. | QUANT. TOTAL | PREV. | REAL | QTDE DIVISÃO | BLOCOS (BL 1...) | TOTAL APTOS | PRODUÇÃO ACUMULADA.
      * Endpoint: GET /lancamentos/grade?obra_id=X&competencia=YYYY-MM
      */
     public function get_grade()
@@ -109,25 +109,31 @@ class Lancamentos extends Controller
             $competencia = date('Y-m');
         }
 
+        $obra = Model::query("SELECT id, nome, blocos_config FROM obras WHERE id = ? LIMIT 1", [$obraId])->fetch(PDO::FETCH_ASSOC);
+        $blocos = $this->decodeBlocos($obra['blocos_config'] ?? null);
+
         $nos = Model::query(
             "SELECT * FROM producao_nos WHERE obra_id = ? ORDER BY categoria ASC, ordem ASC, id ASC",
             [$obraId]
         )->fetchAll(PDO::FETCH_ASSOC);
 
+        $childrenByParent = [];
         $parentIds = [];
         foreach ($nos as $n)
         {
-            if ($n['parent_id'] !== null && (int) $n['parent_id'] > 0)
+            $pid = ($n['parent_id'] !== null && (int) $n['parent_id'] > 0) ? (int) $n['parent_id'] : 0;
+            $childrenByParent[$pid][] = $n;
+            if ($pid > 0)
             {
-                $parentIds[(int) $n['parent_id']] = true;
+                $parentIds[$pid] = true;
             }
         }
 
         $frentesMap = $this->buildFrenteMapFromNodes($nos);
 
-        // Soma lançamentos anteriores, do mês selecionado e posteriores por no_id
+        // Agrupa lançamentos anteriores, do mês selecionado e posteriores por no_id
         $lancRows = Model::query(
-            "SELECT id, no_id, competencia, valor_mes, data_lancamento, responsavel, observacoes
+            "SELECT id, no_id, competencia, valor_mes, blocos_json, total_aptos_mes, producao_qtd_mes, data_lancamento, responsavel, observacoes
              FROM producao_lancamentos
              WHERE obra_id = ?",
             [$obraId]
@@ -135,15 +141,28 @@ class Lancamentos extends Controller
 
         $acumAnterior = [];
         $acumPosterior = [];
+        $aptosAnterior = [];
+        $qtdAnterior = [];
+        $blocosAnterior = [];
         $mesAtualMap = [];
 
         foreach ($lancRows as $l)
         {
             $nid = (int) $l['no_id'];
             $val = (float) ($l['valor_mes'] ?? 0);
+            $apt = (float) ($l['total_aptos_mes'] ?? 0);
+            $qtd = (float) ($l['producao_qtd_mes'] ?? 0);
+            $bMap = $this->decodeJsonMap($l['blocos_json'] ?? null);
+
             if ($l['competencia'] < $competencia)
             {
                 $acumAnterior[$nid] = ($acumAnterior[$nid] ?? 0.0) + $val;
+                $aptosAnterior[$nid] = ($aptosAnterior[$nid] ?? 0.0) + $apt;
+                $qtdAnterior[$nid] = ($qtdAnterior[$nid] ?? 0.0) + $qtd;
+                foreach ($bMap as $bk => $bv)
+                {
+                    $blocosAnterior[$nid][$bk] = ($blocosAnterior[$nid][$bk] ?? 0.0) + (float) $bv;
+                }
             }
             elseif ($l['competencia'] === $competencia)
             {
@@ -155,53 +174,151 @@ class Lancamentos extends Controller
             }
         }
 
+        // Percorre a árvore em pré-ordem para exibir grupos (01, 01.01) e tarefas (01.01.01) exatamente como na planilha
         $grade = [];
-        foreach ($nos as $n)
+        $walk = function(int $parentId, int $nivel) use (
+            &$walk, &$grade, $childrenByParent, $parentIds, $frentesMap, $categoria, $obraId, $blocos,
+            $acumAnterior, $acumPosterior, $aptosAnterior, $qtdAnterior, $blocosAnterior, $mesAtualMap
+        )
         {
-            $nid = (int) $n['id'];
-            if (isset($parentIds[$nid]))
+            $filhos = $childrenByParent[$parentId] ?? [];
+            foreach ($filhos as $n)
             {
-                continue;
-            }
-            if ($categoria !== '' && $categoria !== 'todas' && $n['categoria'] !== $categoria)
-            {
-                continue;
-            }
+                if ($categoria !== '' && $categoria !== 'todas' && $n['categoria'] !== $categoria)
+                {
+                    continue;
+                }
 
-            $f = $frentesMap[$nid] ?? null;
-            $atual = $mesAtualMap[$nid] ?? null;
-            $orcado = (float) ($n['valor_orcado'] ?? 0);
-            $ant = round($acumAnterior[$nid] ?? 0.0, 2);
-            $post = round($acumPosterior[$nid] ?? 0.0, 2);
-            $valMes = $atual ? round((float) $atual['valor_mes'], 2) : 0.0;
+                $nid = (int) $n['id'];
+                $isParent = isset($parentIds[$nid]);
+                $f = $frentesMap[$nid] ?? null;
+                $atual = $mesAtualMap[$nid] ?? null;
 
-            $grade[] = [
-                'no_id' => $nid,
-                'obra_id' => $obraId,
-                'categoria' => $n['categoria'],
-                'frente_id' => $f ? $f['id'] : null,
-                'frente_codigo' => $f ? $f['codigo'] : '',
-                'frente_nome' => $f ? $f['nome'] : '',
-                'codigo' => $n['codigo'] ?? '',
-                'codigo_composicao' => $n['codigo_composicao'] ?? '',
-                'nome' => $n['nome'],
-                'unidade' => $n['unidade'] ?? '',
-                'valor_orcado' => $orcado,
-                'acumulado_anterior' => $ant,
-                'acumulado_posterior' => $post,
-                'lancamento_id' => $atual ? (int) $atual['id'] : null,
-                'valor_mes' => $valMes,
-                'data_lancamento' => $atual ? ($atual['data_lancamento'] ?? '') : '',
-                'responsavel' => $atual ? ($atual['responsavel'] ?? '') : '',
-                'observacoes' => $atual ? ($atual['observacoes'] ?? '') : ''
-            ];
-        }
+                $orcado = (float) ($n['valor_orcado'] ?? 0);
+                $qtdTotal = (float) ($n['quantidade_total'] ?? 0);
+                $qtdDiv = (float) ($n['qtd_divisao'] ?? 1);
+                if ($qtdDiv <= 0)
+                {
+                    $qtdDiv = 1.0;
+                }
+                $qtdPrev = $qtdDiv > 0 ? round($qtdTotal / $qtdDiv, 4) : 0.0;
+                $qtdReal = ($n['qtd_por_apto_real'] !== null && $n['qtd_por_apto_real'] !== '')
+                    ? (float) $n['qtd_por_apto_real']
+                    : $qtdPrev;
+
+                $bMesRaw = $atual ? $this->decodeJsonMap($atual['blocos_json'] ?? null) : [];
+                $bMes = [];
+                $bAnt = [];
+                foreach ($blocos as $bNome)
+                {
+                    $bMes[$bNome] = isset($bMesRaw[$bNome]) ? round((float) $bMesRaw[$bNome], 4) : 0.0;
+                    $bAnt[$bNome] = isset($blocosAnterior[$nid][$bNome]) ? round((float) $blocosAnterior[$nid][$bNome], 4) : 0.0;
+                }
+
+                $aptMes = $atual ? round((float) ($atual['total_aptos_mes'] ?? 0), 4) : 0.0;
+                $qtdMes = $atual ? round((float) ($atual['producao_qtd_mes'] ?? 0), 4) : 0.0;
+                $valMes = $atual ? round((float) ($atual['valor_mes'] ?? 0), 2) : 0.0;
+
+                // Se existir valor_mes antigo sem blocos_json preenchido, estima qtd proporcional
+                if (!$isParent && $valMes > 0 && $qtdMes <= 0 && $orcado > 0 && $qtdTotal > 0)
+                {
+                    $qtdMes = round(($valMes / $orcado) * $qtdTotal, 4);
+                    $aptMes = $qtdReal > 0 ? round($qtdMes / $qtdReal, 4) : 0.0;
+                    if (!empty($blocos))
+                    {
+                        $bMes[$blocos[0]] = $aptMes;
+                    }
+                }
+
+                $grade[] = [
+                    'no_id' => $nid,
+                    'parent_id' => $n['parent_id'] !== null ? (int) $n['parent_id'] : null,
+                    'nivel' => $nivel,
+                    'is_parent' => $isParent,
+                    'obra_id' => $obraId,
+                    'categoria' => $n['categoria'],
+                    'frente_id' => $f ? (int) $f['id'] : null,
+                    'frente_codigo' => $f ? ($f['codigo'] ?? '') : '',
+                    'frente_nome' => $f ? ($f['nome'] ?? '') : '',
+                    'codigo' => $n['codigo'] ?? '',
+                    'codigo_composicao' => $n['codigo_composicao'] ?? '',
+                    'nome' => $n['nome'],
+                    'unidade' => $n['unidade'] ?? '',
+                    'quantidade_total' => round($qtdTotal, 4),
+                    'qtd_divisao' => round($qtdDiv, 4),
+                    'qtd_por_apto_prev' => round($qtdPrev, 4),
+                    'qtd_por_apto_real' => round($qtdReal, 4),
+                    'valor_orcado' => round($orcado, 2),
+                    'blocos_anterior' => $bAnt,
+                    'blocos_mes' => $bMes,
+                    'total_aptos_anterior' => round($aptosAnterior[$nid] ?? 0.0, 4),
+                    'total_aptos_mes' => $aptMes,
+                    'producao_qtd_anterior' => round($qtdAnterior[$nid] ?? 0.0, 4),
+                    'producao_qtd_mes' => $qtdMes,
+                    'acumulado_anterior' => round($acumAnterior[$nid] ?? 0.0, 2),
+                    'acumulado_posterior' => round($acumPosterior[$nid] ?? 0.0, 2),
+                    'lancamento_id' => $atual ? (int) $atual['id'] : null,
+                    'valor_mes' => $valMes,
+                    'data_lancamento' => $atual ? ($atual['data_lancamento'] ?? '') : '',
+                    'responsavel' => $atual ? ($atual['responsavel'] ?? '') : '',
+                    'observacoes' => $atual ? ($atual['observacoes'] ?? '') : ''
+                ];
+
+                if ($isParent)
+                {
+                    $walk($nid, $nivel + 1);
+                }
+            }
+        };
+
+        $walk(0, 0);
 
         return $this->json([
             'obra_id' => $obraId,
             'competencia' => $competencia,
+            'blocos' => $blocos,
             'itens' => $grade
         ]);
+    }
+
+    /**
+     * Atualiza a lista de colunas de blocos configuradas para a obra (ex.: ["BL 1", "BL 2"]).
+     * Endpoint: POST /lancamentos/blocos
+     */
+    public function post_blocos()
+    {
+        $data = $this->request->input();
+        $obraId = (int) ($data['obra_id'] ?? 0);
+        $blocosRaw = $data['blocos'] ?? [];
+
+        if ($obraId <= 0)
+        {
+            return $this->error('Informe a obra.', 422);
+        }
+
+        $blocos = [];
+        if (is_array($blocosRaw))
+        {
+            foreach ($blocosRaw as $b)
+            {
+                $nome = strtoupper(trim((string) $b));
+                if ($nome !== '' && !in_array($nome, $blocos, true))
+                {
+                    $blocos[] = substr($nome, 0, 20);
+                }
+            }
+        }
+        if (empty($blocos))
+        {
+            $blocos = ['BL 1'];
+        }
+
+        Model::query(
+            "UPDATE obras SET blocos_config = ? WHERE id = ?",
+            [json_encode($blocos, JSON_UNESCAPED_UNICODE), $obraId]
+        );
+
+        return $this->json(['message' => 'Configuração de blocos atualizada!', 'blocos' => $blocos]);
     }
 
     /**
@@ -425,11 +542,14 @@ class Lancamentos extends Controller
         }
 
         $pdo = Model::getPdo();
-        $nosOrcMap = [];
-        $rowsNos = Model::query("SELECT id, valor_orcado FROM producao_nos WHERE obra_id = ?", [$obraId])->fetchAll(PDO::FETCH_ASSOC);
+        $nosMap = [];
+        $rowsNos = Model::query(
+            "SELECT id, valor_orcado, quantidade_total, qtd_divisao, qtd_por_apto_real FROM producao_nos WHERE obra_id = ?",
+            [$obraId]
+        )->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rowsNos as $r)
         {
-            $nosOrcMap[(int) $r['id']] = (float) ($r['valor_orcado'] ?? 0);
+            $nosMap[(int) $r['id']] = $r;
         }
 
         $afetados = [];
@@ -441,13 +561,22 @@ class Lancamentos extends Controller
             $pdo->beginTransaction();
 
             $stmtFind = $pdo->prepare("SELECT id FROM producao_lancamentos WHERE obra_id = ? AND no_id = ? AND competencia = ? LIMIT 1");
+            $stmtUpdNo = $pdo->prepare(
+                "UPDATE producao_nos
+                 SET quantidade_total = ?, qtd_divisao = ?, qtd_por_apto_real = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?"
+            );
             $stmtIns = $pdo->prepare(
-                "INSERT INTO producao_lancamentos (obra_id, no_id, competencia, valor_mes, percentual_mes, data_lancamento, responsavel, observacoes)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO producao_lancamentos (
+                    obra_id, no_id, competencia, valor_mes, percentual_mes,
+                    blocos_json, total_aptos_mes, producao_qtd_mes,
+                    data_lancamento, responsavel, observacoes
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             $stmtUpd = $pdo->prepare(
                 "UPDATE producao_lancamentos
-                 SET valor_mes = ?, percentual_mes = ?, data_lancamento = ?, responsavel = ?, observacoes = ?, updated_at = CURRENT_TIMESTAMP
+                 SET valor_mes = ?, percentual_mes = ?, blocos_json = ?, total_aptos_mes = ?, producao_qtd_mes = ?,
+                     data_lancamento = ?, responsavel = ?, observacoes = ?, updated_at = CURRENT_TIMESTAMP
                  WHERE id = ?"
             );
             $stmtDel = $pdo->prepare("DELETE FROM producao_lancamentos WHERE id = ?");
@@ -455,21 +584,79 @@ class Lancamentos extends Controller
             foreach ($itens as $item)
             {
                 $noId = (int) ($item['no_id'] ?? 0);
-                if ($noId <= 0 || !array_key_exists($noId, $nosOrcMap))
+                if ($noId <= 0 || !isset($nosMap[$noId]))
                 {
                     continue;
                 }
 
-                $valorMes = $this->parseMoney($item['valor_mes'] ?? 0);
+                $noAtual = $nosMap[$noId];
+                $orcado = (float) ($noAtual['valor_orcado'] ?? 0);
+                $qtdTotal = array_key_exists('quantidade_total', $item)
+                    ? max(0.0, round((float) $item['quantidade_total'], 4))
+                    : (float) ($noAtual['quantidade_total'] ?? 0);
+                $qtdDiv = array_key_exists('qtd_divisao', $item)
+                    ? max(0.0001, round((float) $item['qtd_divisao'], 4))
+                    : max(0.0001, (float) ($noAtual['qtd_divisao'] ?? 1));
+                $qtdPrev = $qtdTotal / $qtdDiv;
+                $qtdReal = array_key_exists('qtd_por_apto_real', $item) && $item['qtd_por_apto_real'] !== '' && $item['qtd_por_apto_real'] !== null
+                    ? max(0.0, round((float) $item['qtd_por_apto_real'], 4))
+                    : ($noAtual['qtd_por_apto_real'] !== null ? (float) $noAtual['qtd_por_apto_real'] : round($qtdPrev, 4));
+
+                // Atualiza parâmetros físicos da atividade quando editados na grade
+                if (array_key_exists('quantidade_total', $item) || array_key_exists('qtd_divisao', $item) || array_key_exists('qtd_por_apto_real', $item))
+                {
+                    $stmtUpdNo->execute([$qtdTotal, $qtdDiv, $qtdReal, $noId]);
+                }
+
+                // Processa lançamentos por bloco (BL 1, BL 2...)
+                $blocosLimpo = [];
+                $totalAptosMes = 0.0;
+                if (isset($item['blocos']) && is_array($item['blocos']))
+                {
+                    foreach ($item['blocos'] as $bk => $bv)
+                    {
+                        $vNum = max(0.0, round((float) $bv, 4));
+                        $blocosLimpo[(string) $bk] = $vNum;
+                        $totalAptosMes += $vNum;
+                    }
+                    $totalAptosMes = round($totalAptosMes, 4);
+                }
+                elseif (isset($item['total_aptos_mes']))
+                {
+                    $totalAptosMes = max(0.0, round((float) $item['total_aptos_mes'], 4));
+                }
+
+                $producaoQtdMes = round($qtdReal * $totalAptosMes, 4);
+
+                // Converte produção física para valor financeiro (R$) automaticamente para alimentar as 3 visões
+                if (array_key_exists('valor_mes', $item) && $item['valor_mes'] !== null && $item['valor_mes'] !== '' && !isset($item['blocos']))
+                {
+                    $valorMes = $this->parseMoney($item['valor_mes']);
+                }
+                elseif ($qtdTotal > 0 && $orcado > 0)
+                {
+                    $valorMes = round(($producaoQtdMes / $qtdTotal) * $orcado, 2);
+                }
+                elseif ($qtdDiv > 0 && $orcado > 0)
+                {
+                    $valorMes = round(($totalAptosMes / $qtdDiv) * $orcado, 2);
+                }
+                else
+                {
+                    $valorMes = $this->parseMoney($item['valor_mes'] ?? 0);
+                }
+
                 $obs = trim((string) ($item['observacoes'] ?? ''));
                 $respItem = trim((string) ($item['responsavel'] ?? '')) ?: $responsavel;
-                $orcado = $nosOrcMap[$noId];
-                $pctMes = $orcado > 0 ? round(($valorMes / $orcado) * 100, 2) : 0.0;
+                $pctMes = $orcado > 0
+                    ? round(($valorMes / $orcado) * 100, 2)
+                    : ($qtdTotal > 0 ? round(($producaoQtdMes / $qtdTotal) * 100, 2) : 0.0);
+                $blocosJson = json_encode($blocosLimpo, JSON_UNESCAPED_UNICODE);
 
                 $stmtFind->execute([$obraId, $noId, $competencia]);
                 $ex = $stmtFind->fetch(PDO::FETCH_ASSOC);
 
-                if ($valorMes <= 0 && $obs === '')
+                if ($totalAptosMes <= 0 && $valorMes <= 0 && $obs === '')
                 {
                     if ($ex)
                     {
@@ -482,11 +669,18 @@ class Lancamentos extends Controller
 
                 if ($ex)
                 {
-                    $stmtUpd->execute([$valorMes, $pctMes, $dataLanc, $respItem, $obs, (int) $ex['id']]);
+                    $stmtUpd->execute([
+                        $valorMes, $pctMes, $blocosJson, $totalAptosMes, $producaoQtdMes,
+                        $dataLanc, $respItem, $obs, (int) $ex['id']
+                    ]);
                 }
                 else
                 {
-                    $stmtIns->execute([$obraId, $noId, $competencia, $valorMes, $pctMes, $dataLanc, $respItem, $obs]);
+                    $stmtIns->execute([
+                        $obraId, $noId, $competencia, $valorMes, $pctMes,
+                        $blocosJson, $totalAptosMes, $producaoQtdMes,
+                        $dataLanc, $respItem, $obs
+                    ]);
                 }
 
                 $salvos++;
@@ -638,16 +832,19 @@ class Lancamentos extends Controller
 
         foreach (array_unique($noIds) as $noId)
         {
-            $no = Model::query("SELECT id, valor_orcado, status FROM producao_nos WHERE id = ? LIMIT 1", [$noId])->fetch(PDO::FETCH_ASSOC);
+            $no = Model::query("SELECT id, valor_orcado, quantidade_total, status FROM producao_nos WHERE id = ? LIMIT 1", [$noId])->fetch(PDO::FETCH_ASSOC);
             if (!$no)
             {
                 continue;
             }
 
-            $somaTotal = (float) (Model::query(
-                "SELECT COALESCE(SUM(valor_mes), 0) FROM producao_lancamentos WHERE obra_id = ? AND no_id = ?",
+            $agg = Model::query(
+                "SELECT COALESCE(SUM(valor_mes), 0) AS soma_val, COALESCE(SUM(producao_qtd_mes), 0) AS soma_qtd
+                 FROM producao_lancamentos WHERE obra_id = ? AND no_id = ?",
                 [$obraId, $noId]
-            )->fetchColumn() ?: 0.0);
+            )->fetch(PDO::FETCH_ASSOC);
+            $somaTotal = (float) ($agg['soma_val'] ?? 0.0);
+            $somaQtd = (float) ($agg['soma_qtd'] ?? 0.0);
 
             $valorUltimoMes = 0.0;
             if ($ultimaCompObra !== '')
@@ -659,18 +856,30 @@ class Lancamentos extends Controller
             }
 
             $orcado = (float) ($no['valor_orcado'] ?? 0);
-            $progresso = $orcado > 0 ? round(min(999.99, ($somaTotal / $orcado) * 100.0), 2) : 0.0;
+            $qtdTotal = (float) ($no['quantidade_total'] ?? 0);
+            if ($orcado > 0)
+            {
+                $progresso = round(min(999.99, ($somaTotal / $orcado) * 100.0), 2);
+            }
+            elseif ($qtdTotal > 0)
+            {
+                $progresso = round(min(999.99, ($somaQtd / $qtdTotal) * 100.0), 2);
+            }
+            else
+            {
+                $progresso = 0.0;
+            }
 
             $status = $no['status'] ?: 'nao_iniciado';
             if ($progresso >= 99.95)
             {
                 $status = 'concluido';
             }
-            elseif ($somaTotal > 0 && $status !== 'atrasado')
+            elseif (($somaTotal > 0 || $somaQtd > 0) && $status !== 'atrasado')
             {
                 $status = 'em_andamento';
             }
-            elseif ($somaTotal <= 0 && $status !== 'atrasado')
+            elseif ($somaTotal <= 0 && $somaQtd <= 0 && $status !== 'atrasado')
             {
                 $status = 'nao_iniciado';
             }
@@ -740,5 +949,34 @@ class Lancamentos extends Controller
             $value = $clean;
         }
         return max(0.0, round((float) $value, 2));
+    }
+
+    /**
+     * Decodifica a configuração JSON de blocos da obra com fallback ["BL 1"].
+     */
+    private function decodeBlocos(?string $raw): array
+    {
+        if ($raw)
+        {
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded) && !empty($decoded))
+            {
+                return array_values(array_filter(array_map('strval', $decoded)));
+            }
+        }
+        return ['BL 1'];
+    }
+
+    /**
+     * Decodifica um JSON associativo de lançamentos por bloco.
+     */
+    private function decodeJsonMap(?string $raw): array
+    {
+        if (!$raw)
+        {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : [];
     }
 }

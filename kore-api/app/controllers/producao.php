@@ -479,8 +479,9 @@ class Producao extends Controller
                 "INSERT INTO producao_nos (
                     obra_id, categoria, parent_id, codigo, codigo_composicao, nome, unidade,
                     status, progresso, valor_orcado, valor_medido_acumulado, valor_medido_mes,
+                    quantidade_total, qtd_divisao, qtd_por_apto_real,
                     competencia, ordem, observacoes
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             $stmtInsLanc = $pdo->prepare(
                 "INSERT INTO producao_lancamentos (obra_id, no_id, competencia, valor_mes, percentual_mes, data_lancamento, responsavel, observacoes)
@@ -552,6 +553,14 @@ class Producao extends Controller
                     $status = $progresso >= 99.95 ? 'concluido' : ($progresso > 0 ? 'em_andamento' : 'nao_iniciado');
                 }
 
+                $qtdTotal = $isParent ? 0.0 : max(0.0, round((float) ($item['quantidade_total'] ?? 0), 4));
+                $qtdDiv = max(0.0001, round((float) ($item['qtd_divisao'] ?? 1), 4));
+                $qtdReal = $isParent
+                    ? null
+                    : (isset($item['qtd_por_apto_real']) && $item['qtd_por_apto_real'] !== '' && $item['qtd_por_apto_real'] !== null
+                        ? max(0.0, round((float) $item['qtd_por_apto_real'], 4))
+                        : round($qtdTotal / $qtdDiv, 4));
+
                 $stmtIns->execute([
                     $obraId,
                     $categoria,
@@ -565,6 +574,9 @@ class Producao extends Controller
                     $valorOrcado,
                     $valorMedido,
                     $valorMes,
+                    $qtdTotal,
+                    $qtdDiv,
+                    $qtdReal,
                     $competencia,
                     $ordem,
                     $observacoes
