@@ -342,6 +342,9 @@ class Grades extends Controller
         $comp = trim((string) ($data['codigo_composicao'] ?? ''));
         $unidade = strtoupper(trim((string) ($data['unidade'] ?? '')));
         $qtdTotal = max(0.0, round((float) ($data['quantidade_total'] ?? 0), 4));
+        $qtdRev = (isset($data['quantidade_revisada']) && $data['quantidade_revisada'] !== '' && $data['quantidade_revisada'] !== null && (float) $data['quantidade_revisada'] > 0)
+            ? round((float) $data['quantidade_revisada'], 4)
+            : null;
         $qtdDiv = max(0.0001, round((float) ($data['qtd_divisao'] ?? 1), 4));
         $qtdReal = (isset($data['qtd_por_apto_real']) && $data['qtd_por_apto_real'] !== '' && $data['qtd_por_apto_real'] !== null)
             ? max(0.0, round((float) $data['qtd_por_apto_real'], 4))
@@ -353,9 +356,9 @@ class Grades extends Controller
         Model::query(
             "INSERT INTO producao_grade_itens (
                 grade_id, categoria, parent_id, codigo, codigo_composicao, nome, unidade,
-                quantidade_total, qtd_divisao, qtd_por_apto_real, valor_orcado, ordem, observacoes
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [$gradeId, $categoria, $parentId, $codigo, $comp, $nome, $unidade, $qtdTotal, $qtdDiv, $qtdReal, $orcado, $ordem, $obs]
+                quantidade_total, quantidade_revisada, qtd_divisao, qtd_por_apto_real, valor_orcado, ordem, observacoes
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [$gradeId, $categoria, $parentId, $codigo, $comp, $nome, $unidade, $qtdTotal, $qtdRev, $qtdDiv, $qtdReal, $orcado, $ordem, $obs]
         );
 
         $newId = (int) Model::getPdo()->lastInsertId();
@@ -391,6 +394,9 @@ class Grades extends Controller
         $comp = array_key_exists('codigo_composicao', $data) ? trim((string) $data['codigo_composicao']) : (string) ($atual['codigo_composicao'] ?? '');
         $unidade = array_key_exists('unidade', $data) ? strtoupper(trim((string) $data['unidade'])) : (string) ($atual['unidade'] ?? '');
         $qtdTotal = array_key_exists('quantidade_total', $data) ? max(0.0, round((float) $data['quantidade_total'], 4)) : (float) ($atual['quantidade_total'] ?? 0);
+        $qtdRev = array_key_exists('quantidade_revisada', $data)
+            ? (($data['quantidade_revisada'] !== '' && $data['quantidade_revisada'] !== null && (float) $data['quantidade_revisada'] > 0) ? round((float) $data['quantidade_revisada'], 4) : null)
+            : (($atual['quantidade_revisada'] !== null && $atual['quantidade_revisada'] !== '') ? (float) $atual['quantidade_revisada'] : null);
         $qtdDiv = array_key_exists('qtd_divisao', $data) ? max(0.0001, round((float) $data['qtd_divisao'], 4)) : max(0.0001, (float) ($atual['qtd_divisao'] ?? 1));
         $qtdReal = array_key_exists('qtd_por_apto_real', $data) && $data['qtd_por_apto_real'] !== '' && $data['qtd_por_apto_real'] !== null
             ? max(0.0, round((float) $data['qtd_por_apto_real'], 4))
@@ -402,14 +408,87 @@ class Grades extends Controller
         Model::query(
             "UPDATE producao_grade_itens
              SET codigo = ?, codigo_composicao = ?, nome = ?, unidade = ?,
-                 quantidade_total = ?, qtd_divisao = ?, qtd_por_apto_real = ?,
+                 quantidade_total = ?, quantidade_revisada = ?, qtd_divisao = ?, qtd_por_apto_real = ?,
                  valor_orcado = ?, ordem = ?, observacoes = ?, updated_at = CURRENT_TIMESTAMP
              WHERE id = ?",
-            [$codigo, $comp, $nome, $unidade, $qtdTotal, $qtdDiv, $qtdReal, $orcado, $ordem, $obs, $itemId]
+            [$codigo, $comp, $nome, $unidade, $qtdTotal, $qtdRev, $qtdDiv, $qtdReal, $orcado, $ordem, $obs, $itemId]
         );
 
         $updated = Model::query("SELECT * FROM producao_grade_itens WHERE id = ? LIMIT 1", [$itemId])->fetch(PDO::FETCH_ASSOC);
         return $this->json(['message' => 'Item da grade atualizado!', 'data' => $updated]);
+    }
+
+    /**
+     * Salva em lote (transacional) edições inline feitas na tabela de Cadastro de Grade.
+     * Endpoint: POST /grades/itens_lote
+     */
+    public function post_itens_lote()
+    {
+        $data = $this->request->input();
+        $gradeId = (int) ($data['grade_id'] ?? 0);
+        $itens = $data['itens'] ?? [];
+
+        if ($gradeId <= 0 || !is_array($itens) || empty($itens))
+        {
+            return $this->error('Informe a grade e os itens alterados para salvar.', 422);
+        }
+
+        $pdo = Model::getPdo();
+        $salvos = 0;
+
+        try
+        {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare(
+                "UPDATE producao_grade_itens
+                 SET codigo = ?, codigo_composicao = ?, nome = ?, unidade = ?,
+                     quantidade_total = ?, quantidade_revisada = ?, qtd_divisao = ?, qtd_por_apto_real = ?,
+                     valor_orcado = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND grade_id = ?"
+            );
+
+            foreach ($itens as $it)
+            {
+                $id = (int) ($it['id'] ?? 0);
+                $nome = trim((string) ($it['nome'] ?? ''));
+                if ($id <= 0 || $nome === '')
+                {
+                    continue;
+                }
+                $qtdTotal = max(0.0, round((float) ($it['quantidade_total'] ?? 0), 4));
+                $qtdRev = (isset($it['quantidade_revisada']) && $it['quantidade_revisada'] !== '' && $it['quantidade_revisada'] !== null && (float) $it['quantidade_revisada'] > 0)
+                    ? round((float) $it['quantidade_revisada'], 4)
+                    : null;
+                $qtdDiv = max(0.0001, round((float) ($it['qtd_divisao'] ?? 1), 4));
+                $qtdReal = (isset($it['qtd_por_apto_real']) && $it['qtd_por_apto_real'] !== '' && $it['qtd_por_apto_real'] !== null)
+                    ? max(0.0, round((float) $it['qtd_por_apto_real'], 4))
+                    : round($qtdTotal / $qtdDiv, 4);
+                $orcado = $this->parseMoney($it['valor_orcado'] ?? 0);
+
+                $stmt->execute([
+                    trim((string) ($it['codigo'] ?? '')),
+                    trim((string) ($it['codigo_composicao'] ?? '')),
+                    $nome,
+                    strtoupper(trim((string) ($it['unidade'] ?? ''))),
+                    $qtdTotal,
+                    $qtdRev,
+                    $qtdDiv,
+                    $qtdReal,
+                    $orcado,
+                    $id,
+                    $gradeId
+                ]);
+                $salvos++;
+            }
+
+            $pdo->commit();
+            return $this->json(['message' => "{$salvos} item(ns) da grade salvos com sucesso!", 'saved_count' => $salvos]);
+        }
+        catch (Throwable $e)
+        {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            return $this->error('Falha ao salvar alterações da grade: ' . $e->getMessage(), 500);
+        }
     }
 
     /**
@@ -749,8 +828,8 @@ class Grades extends Controller
                 "INSERT INTO producao_nos (
                     obra_id, categoria, parent_id, codigo, codigo_composicao, nome, unidade,
                     status, progresso, valor_orcado, valor_medido_acumulado, valor_medido_mes,
-                    quantidade_total, qtd_divisao, qtd_por_apto_real, competencia, ordem, observacoes
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, 'nao_iniciado', 0.00, ?, 0.00, 0.00, ?, ?, ?, ?, ?, ?)"
+                    quantidade_total, quantidade_revisada, qtd_divisao, qtd_por_apto_real, competencia, ordem, observacoes
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, 'nao_iniciado', 0.00, ?, 0.00, 0.00, ?, ?, ?, ?, ?, ?, ?)"
             );
 
             $compAtual = date('Y-m');
@@ -759,6 +838,9 @@ class Grades extends Controller
             {
                 $newParent = ($it['parent_id'] && isset($oldToNew[(int) $it['parent_id']])) ? $oldToNew[(int) $it['parent_id']] : null;
                 $isParent = !empty($it['is_parent']);
+                $qtdRev = (!$isParent && isset($it['quantidade_revisada']) && $it['quantidade_revisada'] !== null && (float) $it['quantidade_revisada'] > 0)
+                    ? (float) $it['quantidade_revisada']
+                    : null;
                 $stmtIns->execute([
                     $obraId,
                     $it['categoria'],
@@ -769,6 +851,7 @@ class Grades extends Controller
                     $it['unidade'] ?? '',
                     $isParent ? 0.0 : (float) ($it['valor_orcado'] ?? 0),
                     $isParent ? 0.0 : (float) ($it['quantidade_total'] ?? 0),
+                    $qtdRev,
                     max(0.0001, (float) ($it['qtd_divisao'] ?? 1)),
                     $isParent ? null : $it['qtd_por_apto_real'],
                     $compAtual,

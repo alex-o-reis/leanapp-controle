@@ -1896,13 +1896,15 @@ select.form-select::picker-icon,
     z-index: 3;
     background-color: #CBD5E1 !important;
     color: #08283B !important;
-    font-size: 0.71rem;
+    font-size: 0.7rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.02em;
     border-color: #94A3B8 !important;
-    padding: 0.35rem 0.45rem !important;
+    padding: 0.35rem 0.4rem !important;
     vertical-align: middle;
+    white-space: normal !important;
+    line-height: 1.15;
 }
 
 .lanc-sheet-table thead tr:nth-child(2) th
@@ -1930,6 +1932,21 @@ select.form-select::picker-icon,
     font-size: 0.76rem;
     border-color: #94A3B8 !important;
     padding: 0.32rem 0.5rem !important;
+}
+
+.lanc-sheet-group-2 td
+{
+    background-color: #E2E8F0 !important;
+    color: #1E293B !important;
+    font-weight: 700;
+    font-size: 0.74rem;
+    border-color: #CBD5E1 !important;
+    padding: 0.28rem 0.5rem !important;
+}
+
+.lanc-sheet-input-text
+{
+    text-align: left !important;
 }
 
 .lanc-sheet-task-row td
@@ -2020,13 +2037,25 @@ select.form-select::picker-icon,
 
 .grade-sheet-table
 {
-    min-width: 720px !important;
-    font-size: 0.74rem;
+    min-width: 680px !important;
+    font-size: 0.75rem;
+}
+
+.grade-sheet-table .lanc-col-item
+{
+    min-width: 72px;
+    width: 72px;
+}
+
+.grade-sheet-table .lanc-col-comp
+{
+    min-width: 62px;
+    width: 62px;
 }
 
 .grade-sheet-table .lanc-col-desc
 {
-    min-width: 165px;
+    min-width: 190px;
 }
 
 .lanc-sheet-input:hover

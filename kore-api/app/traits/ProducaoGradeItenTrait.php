@@ -22,4 +22,5 @@ trait ProducaoGradeItenTrait
     public $OBSERVACOES;
     public $CREATED_AT;
     public $UPDATED_AT;
+    public $QUANTIDADE_REVISADA;
 }

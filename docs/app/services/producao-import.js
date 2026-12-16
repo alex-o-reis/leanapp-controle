@@ -263,12 +263,20 @@ class ProducaoImportService
             return 0;
         });
 
-        // Colunas físico-quantitativas da grade (QUANT. TOTAL, QTDE PARA DIVISÃO, REAL)
+        // Colunas físico-quantitativas da grade (QUANT. TOTAL INICIAL / REVISADA, QTDE PARA DIVISÃO, REAL)
+        map.quantidade_revisada = pickBest(function(l)
+        {
+            let h = l.norm;
+            if ((h.indexOf('quant') !== -1 || h.indexOf('qtd') !== -1) && h.indexOf('revisad') !== -1) { return 110; }
+            return 0;
+        });
+
         map.quantidade_total = pickBest(function(l)
         {
             let h = l.norm;
-            if (h === 'quant total' || h === 'qtd total' || h === 'qtde total' || h === 'quantidade total' || h === 'quant orc' || h === 'qtd orcada') { return 100; }
-            if ((h.indexOf('quant') !== -1 || h.indexOf('qtd') !== -1) && h.indexOf('total') !== -1) { return 90; }
+            if (h.indexOf('revisad') !== -1) { return 0; }
+            if (h === 'quant total inicial' || h === 'quant total' || h === 'qtd total' || h === 'qtde total' || h === 'quantidade total' || h === 'quant orc' || h === 'qtd orcada') { return 100; }
+            if ((h.indexOf('quant') !== -1 || h.indexOf('qtd') !== -1) && (h.indexOf('total') !== -1 || h.indexOf('inicial') !== -1)) { return 90; }
             return 0;
         });
 
@@ -580,6 +588,8 @@ class ProducaoImportService
                 let composicao = map.composicao !== undefined ? String(row[map.composicao] !== undefined ? row[map.composicao] : '').trim() : '';
                 let unidade = map.unidade !== undefined ? String(row[map.unidade] !== undefined ? row[map.unidade] : '').trim().toUpperCase() : '';
                 let qtdTotal = map.quantidade_total !== undefined ? ProducaoImportService.parseNumeric(row[map.quantidade_total]) : 0;
+                let qtdRevRaw = map.quantidade_revisada !== undefined ? ProducaoImportService.parseNumeric(row[map.quantidade_revisada]) : 0;
+                let qtdRev = qtdRevRaw > 0 ? qtdRevRaw : null;
                 let qtdDiv = map.qtd_divisao !== undefined ? ProducaoImportService.parseNumeric(row[map.qtd_divisao]) : 1;
                 if (qtdDiv <= 0) { qtdDiv = 1; }
                 let qtdReal = map.qtd_por_apto_real !== undefined && String(row[map.qtd_por_apto_real] || '').trim() !== ''
@@ -606,6 +616,7 @@ class ProducaoImportService
                     nome: nome,
                     unidade: unidade.substring(0, 20),
                     quantidade_total: qtdTotal,
+                    quantidade_revisada: qtdRev,
                     qtd_divisao: qtdDiv,
                     qtd_por_apto_real: qtdReal,
                     valor_orcado: orcado,
@@ -746,6 +757,7 @@ class ProducaoImportService
                 nome: r.nome,
                 unidade: r.unidade,
                 quantidade_total: r.quantidade_total || 0,
+                quantidade_revisada: r.quantidade_revisada !== undefined ? r.quantidade_revisada : null,
                 qtd_divisao: r.qtd_divisao || 1,
                 qtd_por_apto_real: r.qtd_por_apto_real || 0,
                 valor_orcado: r.valor_orcado,

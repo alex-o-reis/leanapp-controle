@@ -350,7 +350,36 @@ class ProducaoLancamentoView extends View
             self.renderKpis();
         });
 
-        // Edição inline de qualquer coluna de BLOCO (BL 1, BL 2...)
+        // Edição inline de QUANT. TOTAL REVISADA (Infra)
+        jQuery(document).on('input.producaoLancView', '.lanc-in-qtd-revisada', function()
+        {
+            let noId = Number(jQuery(this).attr('data-no-id') || 0);
+            let item = self.findItem(noId);
+            if (!item) { return; }
+
+            let rawVal = String(jQuery(this).val() || '').trim();
+            let novaRev = rawVal === '' ? null : Math.max(0, Number(rawVal || 0));
+            if (novaRev !== null && novaRev <= 0) { novaRev = null; }
+
+            self.registrarAlteracao(item, { quantidade_revisada: novaRev });
+            self.atualizarCalculosLinha(jQuery(this).closest('tr'), item);
+            self.renderKpis();
+        });
+
+        // Edição inline de PRODUÇÃO MENSAL direta (Infra)
+        jQuery(document).on('input.producaoLancView', '.lanc-in-prod-mensal', function()
+        {
+            let noId = Number(jQuery(this).attr('data-no-id') || 0);
+            let item = self.findItem(noId);
+            if (!item) { return; }
+
+            let novaQtdMes = Math.max(0, Number(jQuery(this).val() || 0));
+            self.registrarAlteracao(item, { producao_qtd_mes: novaQtdMes });
+            self.atualizarCalculosLinha(jQuery(this).closest('tr'), item);
+            self.renderKpis();
+        });
+
+        // Edição inline de qualquer coluna de BLOCO (BL 1, BL 2... — Habitação)
         jQuery(document).on('input.producaoLancView', '.lanc-in-bloco', function()
         {
             let noId = Number(jQuery(this).attr('data-no-id') || 0);
@@ -489,39 +518,57 @@ class ProducaoLancamentoView extends View
     }
 
     /**
-     * Retorna o estado efetivo atual (original + alterações não salvas) de uma linha folha.
+     * Retorna o estado efetivo atual (original + alterações não salvas) de uma linha folha,
+     * aplicando a regra específica de Habitação (por blocos) ou Infra (produção mensal direta).
      */
     getEstadoLinha(item)
     {
         let alt = this.alteracoes[String(item.no_id)] || null;
+        let isInfra = item.categoria === 'infra';
         let qtdTotal = (alt && alt.quantidade_total !== undefined) ? Number(alt.quantidade_total) : Number(item.quantidade_total || 0);
+        let qtdRev = (alt && alt.quantidade_revisada !== undefined)
+            ? alt.quantidade_revisada
+            : ((item.quantidade_revisada !== null && item.quantidade_revisada !== undefined && Number(item.quantidade_revisada) > 0) ? Number(item.quantidade_revisada) : null);
+        let qtdEfetiva = (qtdRev !== null && qtdRev > 0) ? qtdRev : qtdTotal;
         let qtdDiv = (alt && alt.qtd_divisao !== undefined) ? Math.max(0.0001, Number(alt.qtd_divisao)) : Math.max(0.0001, Number(item.qtd_divisao || 1));
         let qtdPrev = qtdTotal / qtdDiv;
         let qtdReal = (alt && alt.qtd_por_apto_real !== undefined) ? Number(alt.qtd_por_apto_real) : Number(item.qtd_por_apto_real !== undefined ? item.qtd_por_apto_real : qtdPrev);
 
         let blocos = {};
         let totalAptosMes = 0;
-        let baseBlocos = (alt && alt.blocos) ? alt.blocos : (item.blocos_mes || {});
-        this.blocos.forEach(function(b)
+        let producaoQtdMes = 0;
+
+        if (isInfra)
         {
-            let v = Number(baseBlocos[b] || 0);
-            blocos[b] = v;
-            totalAptosMes += v;
-        });
+            producaoQtdMes = (alt && alt.producao_qtd_mes !== undefined)
+                ? Math.max(0, Number(alt.producao_qtd_mes || 0))
+                : Number(item.producao_qtd_mes || 0);
+        }
+        else
+        {
+            let baseBlocos = (alt && alt.blocos) ? alt.blocos : (item.blocos_mes || {});
+            this.blocos.forEach(function(b)
+            {
+                let v = Number(baseBlocos[b] || 0);
+                blocos[b] = v;
+                totalAptosMes += v;
+            });
+            producaoQtdMes = qtdReal * totalAptosMes;
+        }
 
         let totalAptosAnt = Number(item.total_aptos_anterior || 0);
         let totalAptosAcum = totalAptosAnt + totalAptosMes;
-        let producaoQtdMes = qtdReal * totalAptosMes;
         let producaoQtdAnt = Number(item.producao_qtd_anterior || 0);
         let producaoQtdAcum = producaoQtdAnt + producaoQtdMes;
+        let percentualProduzido = qtdEfetiva > 0 ? (producaoQtdAcum / qtdEfetiva) * 100 : 0;
 
         let orc = Number(item.valor_orcado || 0);
         let valorMes = 0;
-        if (qtdTotal > 0 && orc > 0)
+        if (qtdEfetiva > 0 && orc > 0)
         {
-            valorMes = Math.round((producaoQtdMes / qtdTotal) * orc * 100) / 100;
+            valorMes = Math.round((producaoQtdMes / qtdEfetiva) * orc * 100) / 100;
         }
-        else if (qtdDiv > 0 && orc > 0)
+        else if (!isInfra && qtdDiv > 0 && orc > 0)
         {
             valorMes = Math.round((totalAptosMes / qtdDiv) * orc * 100) / 100;
         }
@@ -531,7 +578,10 @@ class ProducaoLancamentoView extends View
         }
 
         return {
+            is_infra: isInfra,
             quantidade_total: qtdTotal,
+            quantidade_revisada: qtdRev,
+            qtd_efetiva: qtdEfetiva,
             qtd_divisao: qtdDiv,
             qtd_por_apto_prev: qtdPrev,
             qtd_por_apto_real: qtdReal,
@@ -540,6 +590,7 @@ class ProducaoLancamentoView extends View
             total_aptos_acum: totalAptosAcum,
             producao_qtd_mes: producaoQtdMes,
             producao_qtd_acum: producaoQtdAcum,
+            percentual_produzido: percentualProduzido,
             valor_mes: valorMes
         };
     }
@@ -550,10 +601,13 @@ class ProducaoLancamentoView extends View
         let est = this.getEstadoLinha(item);
         let cur = this.alteracoes[key] || {
             no_id: item.no_id,
+            categoria: item.categoria,
             quantidade_total: est.quantidade_total,
+            quantidade_revisada: est.quantidade_revisada,
             qtd_divisao: est.qtd_divisao,
             qtd_por_apto_real: est.qtd_por_apto_real,
             blocos: Object.assign({}, est.blocos),
+            producao_qtd_mes: est.producao_qtd_mes,
             observacoes: item.observacoes || ''
         };
         this.alteracoes[key] = Object.assign(cur, patch);
@@ -566,6 +620,7 @@ class ProducaoLancamentoView extends View
         $row.find('.lanc-cell-prev').text(this.formatQty(est.qtd_por_apto_prev));
         $row.find('.lanc-cell-total-aptos').text(this.formatQty(est.total_aptos_acum));
         $row.find('.lanc-cell-prod-acum').text(this.formatQty(est.producao_qtd_acum));
+        $row.find('.lanc-cell-pct-prod').text(this.formatQty(est.percentual_produzido) + '%');
         $row.toggleClass('lanc-row-dirty', !!this.alteracoes[String(item.no_id)]);
     }
 
@@ -685,7 +740,7 @@ class ProducaoLancamentoView extends View
             totalOrcado += Number(it.valor_orcado || 0);
             totalAnt += Number(it.acumulado_anterior || 0);
             totalMes += est.valor_mes;
-            if (est.total_aptos_mes > 0 || est.valor_mes > 0) { qtdApontados++; }
+            if (est.producao_qtd_mes > 0 || est.total_aptos_mes > 0 || est.valor_mes > 0) { qtdApontados++; }
         });
 
         let novoAcum = totalAnt + totalMes;
@@ -810,7 +865,9 @@ class ProducaoLancamentoView extends View
 
         let cardHeaderActions =
             abasExcel +
-            UI.button('btn-lanc-config-blocos', UI.icon('bi-columns-gap', 'me-1') + 'Blocos (' + this.blocos.length + ')', 'btn-outline-secondary btn-sm', { title: 'Adicionar ou remover colunas de blocos (BL 1, BL 2...)' }) +
+            (this.filtroCategoria !== 'infra'
+                ? UI.button('btn-lanc-config-blocos', UI.icon('bi-columns-gap', 'me-1') + 'Blocos (' + this.blocos.length + ')', 'btn-outline-secondary btn-sm', { title: 'Adicionar ou remover colunas de blocos (BL 1, BL 2...)' })
+                : '') +
             r.statusBadge(folhasCount + ' tarefa(s)', 'secondary', 'producao-count-pill');
 
         if (!visiveis.length)
@@ -827,117 +884,214 @@ class ProducaoLancamentoView extends View
             return;
         }
 
-        // Cabeçalho de 2 linhas exatamente igual à planilha da foto
-        let blocosSubTh = this.blocos.map(function(b)
+        // Helper para tabela de HABITAÇÃO (Blocos / Prev / Real / Divisão)
+        let buildTabelaHabitacao = function(linhasHab)
         {
-            return UI.th(AppApi.esc(b), 'text-center lanc-th-sub');
-        }).join('');
-
-        let theadHtml = UI.thead(
-            UI.tr(
-                UI.th('ITEM', 'text-center', { rowspan: '2' }) +
-                UI.th('COMP.', 'text-center', { rowspan: '2' }) +
-                UI.th('DESCRIÇÃO DA TAREFA', 'text-start', { rowspan: '2' }) +
-                UI.th('UND.', 'text-center', { rowspan: '2' }) +
-                UI.th('QUANT. TOTAL', 'text-end', { rowspan: '2' }) +
-                UI.th('QUANTIDADE POR APTO', 'text-center lanc-th-group', { colspan: '2' }) +
-                UI.th('QTDE PARA DIVISÃO', 'text-end', { rowspan: '2' }) +
-                UI.th('BLOCOS', 'text-center lanc-th-group', { colspan: String(this.blocos.length) }) +
-                UI.th('TOTAL APTOS', 'text-end', { rowspan: '2' }) +
-                UI.th('PRODUÇÃO ACUMULADA', 'text-end', { rowspan: '2' })
-            ) +
-            UI.tr(
-                UI.th('PREV.', 'text-end lanc-th-sub') +
-                UI.th('REAL', 'text-end lanc-th-sub') +
-                blocosSubTh
-            )
-        );
-
-        let rowsHtml = visiveis.map(function(it)
-        {
-            // Linha de Grupo / Macro Frente (01, 01.01, 01.02) sombreada como na planilha Excel
-            if (it.is_parent)
+            let blocosSubTh = self.blocos.map(function(b)
             {
-                let grpCls = it.nivel === 0 ? 'lanc-sheet-group-0' : 'lanc-sheet-group-1';
-                return UI.tr(
-                    UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item fw-bold') +
-                    UI.td('', 'lanc-col-comp') +
-                    UI.td(AppApi.esc(it.nome || ''), 'fw-bold text-uppercase', { colspan: String(totalCols - 2) }),
-                    grpCls
-                );
-            }
-
-            let est = self.getEstadoLinha(it);
-            let isDirty = !!self.alteracoes[String(it.no_id)];
-
-            let inputQtdTotal = UI.element('input', {
-                type: 'number',
-                step: '0.01',
-                min: '0',
-                class: 'lanc-sheet-input lanc-in-qtd-total',
-                'data-no-id': String(it.no_id),
-                'data-col-nav': 'qtd_total',
-                value: est.quantidade_total.toFixed(2)
-            });
-
-            let inputReal = UI.element('input', {
-                type: 'number',
-                step: '0.01',
-                min: '0',
-                class: 'lanc-sheet-input lanc-in-real',
-                'data-no-id': String(it.no_id),
-                'data-col-nav': 'real',
-                value: est.qtd_por_apto_real.toFixed(2)
-            });
-
-            let inputDiv = UI.element('input', {
-                type: 'number',
-                step: '0.01',
-                min: '0.01',
-                class: 'lanc-sheet-input lanc-in-divisao',
-                'data-no-id': String(it.no_id),
-                'data-col-nav': 'divisao',
-                value: est.qtd_divisao.toFixed(2)
-            });
-
-            let blocosCells = self.blocos.map(function(b)
-            {
-                let vBloco = Number(est.blocos[b] || 0);
-                let vAnt = Number((it.blocos_anterior && it.blocos_anterior[b]) || 0);
-                let inp = UI.element('input', {
-                    type: 'number',
-                    step: '0.01',
-                    min: '0',
-                    class: 'lanc-sheet-input lanc-in-bloco',
-                    'data-no-id': String(it.no_id),
-                    'data-bloco': b,
-                    'data-col-nav': 'bloco_' + b,
-                    value: vBloco.toFixed(2)
-                });
-                let hint = vAnt > 0
-                    ? UI.span('lanc-bloco-ant-hint', 'ant: ' + self.formatQty(vAnt))
-                    : '';
-                return UI.td(inp + hint, 'lanc-col-bloco');
+                return UI.th(AppApi.esc(b), 'text-center lanc-th-sub');
             }).join('');
 
-            let pctEquiv = est.quantidade_total > 0 ? (est.producao_qtd_acum / est.quantidade_total) * 100 : 0;
-            let titleAcum = 'Avanço físico: ' + AppApi.formatNota(pctEquiv) + (it.valor_orcado > 0 ? ' · Orçado: ' + AppApi.formatMoeda(it.valor_orcado) : '');
-
-            return UI.tr(
-                UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item') +
-                UI.td(AppApi.esc(it.codigo_composicao || ''), 'lanc-col-comp text-center') +
-                UI.td(AppApi.esc(it.nome || ''), 'lanc-col-desc') +
-                UI.td(AppApi.esc(it.unidade || ''), 'lanc-col-und text-center') +
-                UI.td(inputQtdTotal, 'lanc-col-num') +
-                UI.td(UI.span('lanc-cell-prev producao-tabular', self.formatQty(est.qtd_por_apto_prev)), 'lanc-col-num text-end') +
-                UI.td(inputReal, 'lanc-col-num lanc-col-real') +
-                UI.td(inputDiv, 'lanc-col-num') +
-                blocosCells +
-                UI.td(UI.span('lanc-cell-total-aptos producao-tabular fw-semibold', self.formatQty(est.total_aptos_acum)), 'lanc-col-num text-end') +
-                UI.td(UI.span('lanc-cell-prod-acum producao-tabular fw-bold', self.formatQty(est.producao_qtd_acum), { title: titleAcum }), 'lanc-col-num text-end'),
-                'lanc-sheet-task-row' + (isDirty ? ' lanc-row-dirty' : '')
+            let theadHtml = UI.thead(
+                UI.tr(
+                    UI.th('ITEM', 'text-center', { rowspan: '2' }) +
+                    UI.th('COMP.', 'text-center', { rowspan: '2' }) +
+                    UI.th('DESCRIÇÃO DA TAREFA', 'text-start', { rowspan: '2' }) +
+                    UI.th('UND.', 'text-center', { rowspan: '2' }) +
+                    UI.th('QUANT. TOTAL', 'text-end', { rowspan: '2' }) +
+                    UI.th('QUANTIDADE POR APTO', 'text-center lanc-th-group', { colspan: '2' }) +
+                    UI.th('QTDE PARA DIVISÃO', 'text-end', { rowspan: '2' }) +
+                    UI.th('BLOCOS', 'text-center lanc-th-group', { colspan: String(self.blocos.length) }) +
+                    UI.th('TOTAL APTOS', 'text-end', { rowspan: '2' }) +
+                    UI.th('PRODUÇÃO ACUMULADA', 'text-end', { rowspan: '2' })
+                ) +
+                UI.tr(
+                    UI.th('PREV.', 'text-end lanc-th-sub') +
+                    UI.th('REAL', 'text-end lanc-th-sub') +
+                    blocosSubTh
+                )
             );
-        }).join('');
+
+            let rows = linhasHab.map(function(it)
+            {
+                if (it.is_parent)
+                {
+                    let grpCls = it.nivel === 0 ? 'lanc-sheet-group-0' : (it.nivel === 1 ? 'lanc-sheet-group-1' : 'lanc-sheet-group-2');
+                    return UI.tr(
+                        UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item fw-bold') +
+                        UI.td('', 'lanc-col-comp') +
+                        UI.td(AppApi.esc(it.nome || ''), 'fw-bold text-uppercase', { colspan: String(totalCols - 2) }),
+                        grpCls
+                    );
+                }
+
+                let est = self.getEstadoLinha(it);
+                let isDirty = !!self.alteracoes[String(it.no_id)];
+
+                let inputQtdTotal = UI.element('input', {
+                    type: 'number', step: '0.01', min: '0',
+                    class: 'lanc-sheet-input lanc-in-qtd-total',
+                    'data-no-id': String(it.no_id), 'data-col-nav': 'hab_qtd_total',
+                    value: est.quantidade_total.toFixed(2)
+                });
+                let inputReal = UI.element('input', {
+                    type: 'number', step: '0.01', min: '0',
+                    class: 'lanc-sheet-input lanc-in-real',
+                    'data-no-id': String(it.no_id), 'data-col-nav': 'hab_real',
+                    value: est.qtd_por_apto_real.toFixed(2)
+                });
+                let inputDiv = UI.element('input', {
+                    type: 'number', step: '0.01', min: '0.01',
+                    class: 'lanc-sheet-input lanc-in-divisao',
+                    'data-no-id': String(it.no_id), 'data-col-nav': 'hab_divisao',
+                    value: est.qtd_divisao.toFixed(2)
+                });
+
+                let blocosCells = self.blocos.map(function(b)
+                {
+                    let vBloco = Number(est.blocos[b] || 0);
+                    let vAnt = Number((it.blocos_anterior && it.blocos_anterior[b]) || 0);
+                    let inp = UI.element('input', {
+                        type: 'number', step: '0.01', min: '0',
+                        class: 'lanc-sheet-input lanc-in-bloco',
+                        'data-no-id': String(it.no_id), 'data-bloco': b, 'data-col-nav': 'bloco_' + b,
+                        value: vBloco.toFixed(2)
+                    });
+                    let hint = vAnt > 0 ? UI.span('lanc-bloco-ant-hint', 'ant: ' + self.formatQty(vAnt)) : '';
+                    return UI.td(inp + hint, 'lanc-col-bloco');
+                }).join('');
+
+                let titleAcum = 'Avanço físico: ' + AppApi.formatNota(est.percentual_produzido) + (it.valor_orcado > 0 ? ' · Orçado: ' + AppApi.formatMoeda(it.valor_orcado) : '');
+
+                return UI.tr(
+                    UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item') +
+                    UI.td(AppApi.esc(it.codigo_composicao || ''), 'lanc-col-comp text-center') +
+                    UI.td(AppApi.esc(it.nome || ''), 'lanc-col-desc') +
+                    UI.td(AppApi.esc(it.unidade || ''), 'lanc-col-und text-center') +
+                    UI.td(inputQtdTotal, 'lanc-col-num') +
+                    UI.td(UI.span('lanc-cell-prev producao-tabular', self.formatQty(est.qtd_por_apto_prev)), 'lanc-col-num text-end') +
+                    UI.td(inputReal, 'lanc-col-num lanc-col-real') +
+                    UI.td(inputDiv, 'lanc-col-num') +
+                    blocosCells +
+                    UI.td(UI.span('lanc-cell-total-aptos producao-tabular fw-semibold', self.formatQty(est.total_aptos_acum)), 'lanc-col-num text-end') +
+                    UI.td(UI.span('lanc-cell-prod-acum producao-tabular fw-bold', self.formatQty(est.producao_qtd_acum), { title: titleAcum }), 'lanc-col-num text-end'),
+                    'lanc-sheet-task-row' + (isDirty ? ' lanc-row-dirty' : '')
+                );
+            }).join('');
+
+            return UI.div(
+                'lanc-sheet-scroll',
+                UI.table(theadHtml + UI.tbody(rows), 'table table-bordered table-sm align-middle lanc-sheet-table mb-0')
+            );
+        };
+
+        // Helper para tabela de INFRA (padrão exato da foto: QUANT. TOTAL INICIAL | QUANT. TOTAL REVISADA | PRODUÇÃO MENSAL | PROD ACUMULADO ATUAL | PERCENTUAL PRODUZIDO)
+        let buildTabelaInfra = function(linhasInf)
+        {
+            let theadHtml = UI.thead(
+                UI.tr(
+                    UI.th('ITEM', 'text-center') +
+                    UI.th('COMP.', 'text-center') +
+                    UI.th('DESCRIÇÃO DA TAREFA', 'text-start') +
+                    UI.th('UND.', 'text-center') +
+                    UI.th('QUANT. TOTAL INICIAL', 'text-end') +
+                    UI.th('QUANT. TOTAL REVISADA', 'text-end') +
+                    UI.th('PRODUÇÃO MENSAL', 'text-end') +
+                    UI.th('PROD ACUMULADO ATUAL', 'text-end') +
+                    UI.th('PERCENTUAL PRODUZIDO', 'text-end')
+                )
+            );
+
+            let rows = linhasInf.map(function(it)
+            {
+                if (it.is_parent)
+                {
+                    let grpCls = it.nivel === 0 ? 'lanc-sheet-group-0' : (it.nivel === 1 ? 'lanc-sheet-group-1' : 'lanc-sheet-group-2');
+                    return UI.tr(
+                        UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item fw-bold') +
+                        UI.td('', 'lanc-col-comp') +
+                        UI.td(AppApi.esc(it.nome || ''), 'fw-bold text-uppercase', { colspan: '7' }),
+                        grpCls
+                    );
+                }
+
+                let est = self.getEstadoLinha(it);
+                let isDirty = !!self.alteracoes[String(it.no_id)];
+
+                let inputQtdIni = UI.element('input', {
+                    type: 'number', step: '0.01', min: '0',
+                    class: 'lanc-sheet-input lanc-in-qtd-total',
+                    'data-no-id': String(it.no_id), 'data-col-nav': 'inf_qtd_ini',
+                    value: est.quantidade_total.toFixed(2)
+                });
+
+                let inputQtdRev = UI.element('input', {
+                    type: 'number', step: '0.01', min: '0',
+                    class: 'lanc-sheet-input lanc-in-qtd-revisada',
+                    'data-no-id': String(it.no_id), 'data-col-nav': 'inf_qtd_rev',
+                    placeholder: '—',
+                    value: est.quantidade_revisada !== null ? est.quantidade_revisada.toFixed(2) : ''
+                });
+
+                let vAntQtd = Number(it.producao_qtd_anterior || 0);
+                let inputProdMes = UI.element('input', {
+                    type: 'number', step: '0.01', min: '0',
+                    class: 'lanc-sheet-input lanc-in-bloco lanc-in-prod-mensal',
+                    'data-no-id': String(it.no_id), 'data-col-nav': 'inf_prod_mes',
+                    value: est.producao_qtd_mes > 0 ? est.producao_qtd_mes.toFixed(2) : ''
+                });
+                let hintAnt = vAntQtd > 0 ? UI.span('lanc-bloco-ant-hint', 'ant: ' + self.formatQty(vAntQtd)) : '';
+
+                let titleAcum = it.valor_orcado > 0 ? ('Orçado: ' + AppApi.formatMoeda(it.valor_orcado)) : '';
+
+                return UI.tr(
+                    UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item') +
+                    UI.td(AppApi.esc(it.codigo_composicao || ''), 'lanc-col-comp text-center') +
+                    UI.td(AppApi.esc(it.nome || ''), 'lanc-col-desc') +
+                    UI.td(AppApi.esc(it.unidade || ''), 'lanc-col-und text-center') +
+                    UI.td(inputQtdIni, 'lanc-col-num') +
+                    UI.td(inputQtdRev, 'lanc-col-num') +
+                    UI.td(inputProdMes + hintAnt, 'lanc-col-num') +
+                    UI.td(UI.span('lanc-cell-prod-acum producao-tabular fw-semibold', self.formatQty(est.producao_qtd_acum), { title: titleAcum }), 'lanc-col-num text-end') +
+                    UI.td(UI.span('lanc-cell-pct-prod producao-tabular fw-bold', self.formatQty(est.percentual_produzido) + '%'), 'lanc-col-num text-end'),
+                    'lanc-sheet-task-row' + (isDirty ? ' lanc-row-dirty' : '')
+                );
+            }).join('');
+
+            return UI.div(
+                'lanc-sheet-scroll',
+                UI.table(theadHtml + UI.tbody(rows), 'table table-bordered table-sm align-middle lanc-sheet-table mb-0')
+            );
+        };
+
+        let tableHtml = '';
+        if (this.filtroCategoria === 'infra')
+        {
+            tableHtml = buildTabelaInfra(visiveis);
+        }
+        else if (this.filtroCategoria === 'habitacao')
+        {
+            tableHtml = buildTabelaHabitacao(visiveis);
+        }
+        else
+        {
+            let onlyHab = visiveis.filter(function(x) { return x.categoria === 'habitacao'; });
+            let onlyInf = visiveis.filter(function(x) { return x.categoria === 'infra'; });
+            if (onlyHab.length)
+            {
+                tableHtml += UI.div('mb-3',
+                    UI.div('small fw-bold text-uppercase text-muted mb-1', UI.icon('bi-house-door-fill', 'me-1') + 'Habitação (por Blocos / Aptos)') +
+                    buildTabelaHabitacao(onlyHab)
+                );
+            }
+            if (onlyInf.length)
+            {
+                tableHtml += UI.div('',
+                    UI.div('small fw-bold text-uppercase text-muted mb-1', UI.icon('bi-signpost-split-fill', 'me-1') + 'Infra (por Produção Mensal)') +
+                    buildTabelaInfra(onlyInf)
+                );
+            }
+        }
 
         let restantes = linhasFiltradas.length - visiveis.length;
         let pagHtml = restantes > 0
@@ -946,14 +1100,6 @@ class ProducaoLancamentoView extends View
                 UI.button('btn-lanc-todos', 'Mostrar todas as linhas (' + linhasFiltradas.length + ')', 'btn-outline-secondary btn-sm')
             )
             : '';
-
-        let tableHtml = UI.div(
-            'lanc-sheet-scroll',
-            UI.table(
-                theadHtml + UI.tbody(rowsHtml),
-                'table table-bordered table-sm align-middle lanc-sheet-table mb-0'
-            )
-        );
 
         let cardHtml = r.card(
             UI.icon('bi-table', 'me-1') + 'Grade de Lançamento — ' + AppApi.formatCompetencia(this.competencia, true),
@@ -984,14 +1130,23 @@ class ProducaoLancamentoView extends View
             let alt = self.alteracoes[k];
             let orig = self.findItem(alt.no_id);
             let est = orig ? self.getEstadoLinha(orig) : null;
-            return {
+            let rowPayload = {
                 no_id: Number(alt.no_id),
                 quantidade_total: est ? est.quantidade_total : Number(alt.quantidade_total || 0),
+                quantidade_revisada: est ? est.quantidade_revisada : (alt.quantidade_revisada !== undefined ? alt.quantidade_revisada : null),
                 qtd_divisao: est ? est.qtd_divisao : Number(alt.qtd_divisao || 1),
                 qtd_por_apto_real: est ? est.qtd_por_apto_real : Number(alt.qtd_por_apto_real || 0),
-                blocos: est ? est.blocos : (alt.blocos || {}),
                 observacoes: alt.observacoes || ''
             };
+            if (orig && orig.categoria === 'infra')
+            {
+                rowPayload.producao_qtd_mes = est ? est.producao_qtd_mes : Number(alt.producao_qtd_mes || 0);
+            }
+            else
+            {
+                rowPayload.blocos = est ? est.blocos : (alt.blocos || {});
+            }
+            return rowPayload;
         });
 
         let payload = {

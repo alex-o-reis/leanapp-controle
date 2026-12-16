@@ -19,6 +19,7 @@ class ProducaoGradesView extends View
         this.tiposEmpreendimento = [];
         this.gradeSelecionadaId = null;
         this.gradeDetalhes = null;
+        this.alteracoesGrade = {};
         this.abaAtiva = 'habitacao';
         this.filtroBuscaItens = '';
         this.filtroTipoGrade = '';
@@ -189,10 +190,11 @@ class ProducaoGradesView extends View
             ) +
             UI.div(
                 'row g-2',
-                UI.col(3, UI.input('number', 'gitem-qtd-total', false, 'Quant. Total', '0', false, '', null, 0, 99999999, 0.01)) +
-                UI.col(3, UI.input('number', 'gitem-divisao', false, 'Qtde Divisão', '1', false, '', null, 0.01, 999999, 0.01)) +
-                UI.col(3, UI.input('number', 'gitem-real', false, 'Qtd/Apto Real', '0', false, '', null, 0, 99999999, 0.01)) +
-                UI.col(3, UI.input('number', 'gitem-orcado', false, 'Orçado (R$)', '0', false, '', null, 0, 999999999, 0.01))
+                UI.col(3, UI.input('number', 'gitem-qtd-total', false, 'Quant. Total / Inicial', '0', false, '', null, 0, 99999999, 0.01)) +
+                UI.col(3, UI.input('number', 'gitem-qtd-revisada', false, 'Quant. Revisada (Infra)', '', false, '', null, 0, 99999999, 0.01)) +
+                UI.col(2, UI.input('number', 'gitem-divisao', false, 'Divisão (Hab)', '1', false, '', null, 0.01, 999999, 0.01)) +
+                UI.col(2, UI.input('number', 'gitem-real', false, 'Real (Hab)', '0', false, '', null, 0, 99999999, 0.01)) +
+                UI.col(2, UI.input('number', 'gitem-orcado', false, 'Orçado (R$)', '0', false, '', null, 0, 999999999, 0.01))
             ) +
             UI.textarea('Observações', 'gitem-obs', 2, '');
 
@@ -485,6 +487,83 @@ class ProducaoGradesView extends View
             self.renderDetalhesGrade(true);
         });
 
+        // Edição inline de qualquer campo da base da Grade
+        jQuery(document).on('input.producaoGradesView', '.grade-inline-input', function()
+        {
+            let $el = jQuery(this);
+            let itemId = Number($el.attr('data-id') || 0);
+            let field = String($el.attr('data-field') || '');
+            let orig = (self.gradeDetalhes && self.gradeDetalhes.itens || []).find(function(i) { return Number(i.id) === itemId; });
+            if (!orig || !field) { return; }
+
+            let est = self.getEstadoItemGrade(orig);
+            let patch = {};
+            let raw = $el.val();
+
+            if (field === 'codigo' || field === 'codigo_composicao' || field === 'nome' || field === 'unidade')
+            {
+                patch[field] = field === 'unidade' ? String(raw || '').toUpperCase() : String(raw || '');
+            }
+            else if (field === 'quantidade_revisada')
+            {
+                let str = String(raw || '').trim();
+                let v = str === '' ? null : Math.max(0, Number(str || 0));
+                patch.quantidade_revisada = (v !== null && v > 0) ? v : null;
+            }
+            else if (field === 'quantidade_total' || field === 'qtd_divisao')
+            {
+                let oldPrev = est.qtd_divisao > 0 ? (est.quantidade_total / est.qtd_divisao) : 0;
+                let realIgualPrev = Math.abs(est.qtd_por_apto_real - oldPrev) < 0.01;
+                let novoQtd = field === 'quantidade_total' ? Math.max(0, Number(raw || 0)) : est.quantidade_total;
+                let novoDiv = field === 'qtd_divisao' ? Math.max(0.01, Number(raw || 1)) : est.qtd_divisao;
+                let novoPrev = novoQtd / novoDiv;
+                patch.quantidade_total = novoQtd;
+                patch.qtd_divisao = novoDiv;
+                if (realIgualPrev)
+                {
+                    patch.qtd_por_apto_real = Math.round(novoPrev * 10000) / 10000;
+                    $el.closest('tr').find('.grade-inline-input[data-field="qtd_por_apto_real"]').val(patch.qtd_por_apto_real.toFixed(2));
+                }
+                $el.closest('tr').find('.grade-cell-prev').text(self.formatQty(novoPrev));
+            }
+            else if (field === 'qtd_por_apto_real' || field === 'valor_orcado')
+            {
+                patch[field] = Math.max(0, Number(raw || 0));
+            }
+
+            self.registrarAlteracaoGrade(orig, patch);
+            $el.closest('tr').addClass('lanc-row-dirty');
+            self.atualizarBarraSalvarGrade();
+        });
+
+        // Navegação estilo Excel com Enter na grade editável
+        jQuery(document).on('keydown.producaoGradesView', '.grade-inline-input', function(e)
+        {
+            if (e.key !== 'Enter') { return; }
+            e.preventDefault();
+            let nav = jQuery(this).attr('data-col-nav') || '';
+            let $all = jQuery('.grade-inline-input[data-col-nav="' + nav + '"]');
+            let idx = $all.index(this);
+            if (idx >= 0 && idx + 1 < $all.length)
+            {
+                $all.eq(idx + 1).trigger('focus').trigger('select');
+            }
+        });
+
+        // Salvar todas as edições inline feitas na Grade em lote
+        jQuery(document).on('click.producaoGradesView', '#btn-grade-salvar-inline', function()
+        {
+            self.salvarAlteracoesGradeInline();
+        });
+
+        // Descartar edições inline não salvas
+        jQuery(document).on('click.producaoGradesView', '#btn-grade-descartar-inline', function()
+        {
+            self.alteracoesGrade = {};
+            self.renderDetalhesGrade();
+            AppApi.toast('Alterações não salvas descartadas.', 'info');
+        });
+
         // Adicionar / Editar / Excluir item da Grade
         jQuery(document).on('click.producaoGradesView', '.btn-grade-add-item', function()
         {
@@ -721,6 +800,7 @@ class ProducaoGradesView extends View
         try
         {
             this.gradeDetalhes = await AppApi.get('grades/' + this.gradeSelecionadaId);
+            this.alteracoesGrade = {};
             this.renderListaGrades();
             this.renderKpis();
             this.renderDetalhesGrade();
@@ -845,6 +925,71 @@ class ProducaoGradesView extends View
         );
     }
 
+    /**
+     * Retorna o estado atual (original + edição inline) de um item da Grade.
+     */
+    getEstadoItemGrade(it)
+    {
+        let alt = this.alteracoesGrade[String(it.id)] || null;
+        let qtdTotal = (alt && alt.quantidade_total !== undefined) ? Number(alt.quantidade_total) : Number(it.quantidade_total || 0);
+        let qtdRev = (alt && alt.quantidade_revisada !== undefined)
+            ? alt.quantidade_revisada
+            : ((it.quantidade_revisada !== null && it.quantidade_revisada !== undefined && Number(it.quantidade_revisada) > 0) ? Number(it.quantidade_revisada) : null);
+        let qtdDiv = (alt && alt.qtd_divisao !== undefined) ? Math.max(0.0001, Number(alt.qtd_divisao)) : Math.max(0.0001, Number(it.qtd_divisao || 1));
+        let prev = qtdTotal / qtdDiv;
+        let real = (alt && alt.qtd_por_apto_real !== undefined) ? Number(alt.qtd_por_apto_real) : Number(it.qtd_por_apto_real !== undefined && it.qtd_por_apto_real !== null ? it.qtd_por_apto_real : prev);
+
+        return {
+            id: Number(it.id),
+            codigo: (alt && alt.codigo !== undefined) ? alt.codigo : (it.codigo || ''),
+            codigo_composicao: (alt && alt.codigo_composicao !== undefined) ? alt.codigo_composicao : (it.codigo_composicao || ''),
+            nome: (alt && alt.nome !== undefined) ? alt.nome : (it.nome || ''),
+            unidade: (alt && alt.unidade !== undefined) ? alt.unidade : (it.unidade || ''),
+            quantidade_total: qtdTotal,
+            quantidade_revisada: qtdRev,
+            qtd_divisao: qtdDiv,
+            qtd_por_apto_prev: prev,
+            qtd_por_apto_real: real,
+            valor_orcado: (alt && alt.valor_orcado !== undefined) ? Number(alt.valor_orcado) : Number(it.valor_orcado || 0)
+        };
+    }
+
+    registrarAlteracaoGrade(it, patch)
+    {
+        let key = String(it.id);
+        let base = this.alteracoesGrade[key] || this.getEstadoItemGrade(it);
+        this.alteracoesGrade[key] = Object.assign({}, base, patch);
+    }
+
+    atualizarBarraSalvarGrade()
+    {
+        let qtd = Object.keys(this.alteracoesGrade).length;
+        let $bar = jQuery('#grade-inline-save-bar');
+        $bar.toggleClass('d-none', qtd === 0);
+        jQuery('#grade-inline-dirty-label').text(qtd + ' item(ns) editado(s) aguardando gravação');
+    }
+
+    async salvarAlteracoesGradeInline()
+    {
+        let keys = Object.keys(this.alteracoesGrade);
+        if (!keys.length || !this.gradeDetalhes)
+        {
+            return;
+        }
+        let itens = keys.map(function(k) { return this.alteracoesGrade[k]; }.bind(this));
+        try
+        {
+            let res = await AppApi.post('grades/itens_lote', {
+                grade_id: Number(this.gradeDetalhes.id),
+                itens: itens
+            });
+            this.alteracoesGrade = {};
+            AppApi.toast((res && res.message) ? res.message : 'Alterações da grade salvas!', 'success');
+            await this.carregarInicial();
+        }
+        catch (err) {}
+    }
+
     renderDetalhesGrade(apenasTabela = false)
     {
         let r = UI.getRenderer();
@@ -892,46 +1037,178 @@ class ProducaoGradesView extends View
             return !!folhaOk[String(it.id)];
         });
 
-        let rowsHtml = !visiveis.length
-            ? UI.tr(UI.td(UI.div('text-center text-muted py-4', 'Nenhum item cadastrado nesta aba. Clique em "+ Novo Item" ou "Importar Excel/CSV".'), '', { colspan: '10' }))
-            : visiveis.map(function(it)
-            {
-                let actions = r.tableActions(
-                    UI.button('', UI.icon('bi-plus-lg'), 'btn-outline-primary btn-sm btn-grade-add-item', { 'data-parent-id': String(it.id), 'data-cat': it.categoria, title: 'Adicionar subitem' }) +
-                    UI.button('', UI.icon('bi-pencil'), 'btn-outline-secondary btn-sm btn-grade-edit-item', { 'data-id': String(it.id), title: 'Editar item' }) +
-                    UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-grade-del-item', { 'data-id': String(it.id), title: 'Excluir item' })
-                );
-
-                if (it.is_parent)
-                {
-                    let grpCls = it.nivel === 0 ? 'lanc-sheet-group-0' : 'lanc-sheet-group-1';
-                    return UI.tr(
-                        UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item fw-bold') +
-                        UI.td('', 'lanc-col-comp') +
-                        UI.td(AppApi.esc(it.nome || ''), 'fw-bold text-uppercase', { colspan: '7' }) +
-                        UI.td(actions, 'text-end'),
-                        grpCls
-                    );
-                }
-
-                return UI.tr(
-                    UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item') +
-                    UI.td(AppApi.esc(it.codigo_composicao || ''), 'lanc-col-comp text-center') +
-                    UI.td(AppApi.esc(it.nome || ''), 'lanc-col-desc') +
-                    UI.td(AppApi.esc(it.unidade || ''), 'lanc-col-und text-center') +
-                    UI.td(self.formatQty(it.quantidade_total), 'text-end producao-tabular') +
-                    UI.td(self.formatQty(it.qtd_por_apto_prev), 'text-end producao-tabular text-muted') +
-                    UI.td(self.formatQty(it.qtd_por_apto_real), 'text-end producao-tabular fw-semibold') +
-                    UI.td(self.formatQty(it.qtd_divisao), 'text-end producao-tabular') +
-                    UI.td(AppApi.formatMoeda(it.valor_orcado), 'text-end producao-tabular fw-semibold') +
-                    UI.td(actions, 'text-end'),
-                    'lanc-sheet-task-row'
-                );
-            }).join('');
-
-        if (apenasTabela && jQuery('#grade-itens-tbody').length)
+        let makeInput = function(itId, field, value, type = 'text', extraCls = '', nav = '', extraAttrs = {})
         {
-            jQuery('#grade-itens-tbody').html(rowsHtml);
+            let attrs = Object.assign({
+                type: type,
+                class: 'lanc-sheet-input grade-inline-input ' + extraCls,
+                'data-id': String(itId),
+                'data-field': field,
+                'data-col-nav': nav || field,
+                value: value
+            }, extraAttrs);
+            if (type === 'number')
+            {
+                attrs.step = '0.01';
+                attrs.min = field === 'qtd_divisao' ? '0.01' : '0';
+            }
+            return UI.element('input', attrs);
+        };
+
+        // Construtor da tabela editável inline de HABITAÇÃO
+        let buildTableHabitacao = function(listaHab)
+        {
+            let rows = !listaHab.length
+                ? UI.tr(UI.td(UI.div('text-center text-muted py-4', 'Nenhum item cadastrado em Habitação.'), '', { colspan: '10' }))
+                : listaHab.map(function(it)
+                {
+                    let est = self.getEstadoItemGrade(it);
+                    let isDirty = !!self.alteracoesGrade[String(it.id)];
+                    let actions = r.tableActions(
+                        UI.button('', UI.icon('bi-plus-lg'), 'btn-outline-primary btn-sm btn-grade-add-item', { 'data-parent-id': String(it.id), 'data-cat': it.categoria, title: 'Adicionar subitem' }) +
+                        UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-grade-del-item', { 'data-id': String(it.id), title: 'Excluir item' })
+                    );
+
+                    if (it.is_parent)
+                    {
+                        let grpCls = it.nivel === 0 ? 'lanc-sheet-group-0' : (it.nivel === 1 ? 'lanc-sheet-group-1' : 'lanc-sheet-group-2');
+                        return UI.tr(
+                            UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text fw-bold', 'hab_codigo'), 'lanc-col-item') +
+                            UI.td('', 'lanc-col-comp') +
+                            UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text fw-bold text-uppercase', 'hab_nome'), '', { colspan: '7' }) +
+                            UI.td(actions, 'text-end'),
+                            grpCls + (isDirty ? ' lanc-row-dirty' : '')
+                        );
+                    }
+
+                    return UI.tr(
+                        UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text', 'hab_codigo'), 'lanc-col-item') +
+                        UI.td(makeInput(it.id, 'codigo_composicao', est.codigo_composicao, 'text', 'text-center', 'hab_comp'), 'lanc-col-comp') +
+                        UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text', 'hab_nome'), 'lanc-col-desc') +
+                        UI.td(makeInput(it.id, 'unidade', est.unidade, 'text', 'text-center', 'hab_und'), 'lanc-col-und') +
+                        UI.td(makeInput(it.id, 'quantidade_total', est.quantidade_total.toFixed(2), 'number', '', 'hab_qtd'), 'lanc-col-num') +
+                        UI.td(UI.span('grade-cell-prev producao-tabular text-muted', self.formatQty(est.qtd_por_apto_prev)), 'lanc-col-num text-end') +
+                        UI.td(makeInput(it.id, 'qtd_por_apto_real', est.qtd_por_apto_real.toFixed(2), 'number', 'fw-semibold', 'hab_real'), 'lanc-col-num') +
+                        UI.td(makeInput(it.id, 'qtd_divisao', est.qtd_divisao.toFixed(2), 'number', '', 'hab_div'), 'lanc-col-num') +
+                        UI.td(makeInput(it.id, 'valor_orcado', est.valor_orcado.toFixed(2), 'number', 'fw-semibold', 'hab_orc'), 'lanc-col-num') +
+                        UI.td(actions, 'text-end'),
+                        'lanc-sheet-task-row' + (isDirty ? ' lanc-row-dirty' : '')
+                    );
+                }).join('');
+
+            return UI.div(
+                'lanc-sheet-scroll',
+                UI.table(
+                    UI.thead(
+                        UI.tr(
+                            UI.th('ITEM', 'text-center', { rowspan: '2' }) +
+                            UI.th('COMP.', 'text-center', { rowspan: '2' }) +
+                            UI.th('DESCRIÇÃO DA TAREFA', 'text-start', { rowspan: '2' }) +
+                            UI.th('UND.', 'text-center', { rowspan: '2' }) +
+                            UI.th('QUANT. TOTAL', 'text-end', { rowspan: '2' }) +
+                            UI.th('QUANT. POR APTO', 'text-center', { colspan: '2' }) +
+                            UI.th('QTDE DIVISÃO', 'text-end', { rowspan: '2' }) +
+                            UI.th('ORÇADO (R$)', 'text-end', { rowspan: '2' }) +
+                            UI.th('AÇÕES', 'text-end', { rowspan: '2' })
+                        ) +
+                        UI.tr(
+                            UI.th('PREV.', 'text-end') +
+                            UI.th('REAL', 'text-end')
+                        )
+                    ) +
+                    UI.tbody(rows),
+                    'table table-bordered table-sm align-middle lanc-sheet-table grade-sheet-table mb-0'
+                )
+            );
+        };
+
+        // Construtor da tabela editável inline de INFRA (padrão exato da foto: QUANT. TOTAL INICIAL | QUANT. TOTAL REVISADA | ORÇADO)
+        let buildTableInfra = function(listaInf)
+        {
+            let rows = !listaInf.length
+                ? UI.tr(UI.td(UI.div('text-center text-muted py-4', 'Nenhum item cadastrado em Infra.'), '', { colspan: '8' }))
+                : listaInf.map(function(it)
+                {
+                    let est = self.getEstadoItemGrade(it);
+                    let isDirty = !!self.alteracoesGrade[String(it.id)];
+                    let actions = r.tableActions(
+                        UI.button('', UI.icon('bi-plus-lg'), 'btn-outline-primary btn-sm btn-grade-add-item', { 'data-parent-id': String(it.id), 'data-cat': it.categoria, title: 'Adicionar subitem' }) +
+                        UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-grade-del-item', { 'data-id': String(it.id), title: 'Excluir item' })
+                    );
+
+                    if (it.is_parent)
+                    {
+                        let grpCls = it.nivel === 0 ? 'lanc-sheet-group-0' : (it.nivel === 1 ? 'lanc-sheet-group-1' : 'lanc-sheet-group-2');
+                        return UI.tr(
+                            UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text fw-bold', 'inf_codigo'), 'lanc-col-item') +
+                            UI.td('', 'lanc-col-comp') +
+                            UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text fw-bold text-uppercase', 'inf_nome'), '', { colspan: '5' }) +
+                            UI.td(actions, 'text-end'),
+                            grpCls + (isDirty ? ' lanc-row-dirty' : '')
+                        );
+                    }
+
+                    return UI.tr(
+                        UI.td(makeInput(it.id, 'codigo', est.codigo, 'text', 'lanc-sheet-input-text', 'inf_codigo'), 'lanc-col-item') +
+                        UI.td(makeInput(it.id, 'codigo_composicao', est.codigo_composicao, 'text', 'text-center', 'inf_comp'), 'lanc-col-comp') +
+                        UI.td(makeInput(it.id, 'nome', est.nome, 'text', 'lanc-sheet-input-text', 'inf_nome'), 'lanc-col-desc') +
+                        UI.td(makeInput(it.id, 'unidade', est.unidade, 'text', 'text-center', 'inf_und'), 'lanc-col-und') +
+                        UI.td(makeInput(it.id, 'quantidade_total', est.quantidade_total.toFixed(2), 'number', '', 'inf_qtd_ini'), 'lanc-col-num') +
+                        UI.td(makeInput(it.id, 'quantidade_revisada', est.quantidade_revisada !== null ? est.quantidade_revisada.toFixed(2) : '', 'number', '', 'inf_qtd_rev', { placeholder: '—' }), 'lanc-col-num') +
+                        UI.td(makeInput(it.id, 'valor_orcado', est.valor_orcado.toFixed(2), 'number', 'fw-semibold', 'inf_orc'), 'lanc-col-num') +
+                        UI.td(actions, 'text-end'),
+                        'lanc-sheet-task-row' + (isDirty ? ' lanc-row-dirty' : '')
+                    );
+                }).join('');
+
+            return UI.div(
+                'lanc-sheet-scroll',
+                UI.table(
+                    UI.thead(
+                        UI.tr(
+                            UI.th('ITEM', 'text-center') +
+                            UI.th('COMP.', 'text-center') +
+                            UI.th('DESCRIÇÃO DA TAREFA', 'text-start') +
+                            UI.th('UND.', 'text-center') +
+                            UI.th('QUANT. TOTAL INICIAL', 'text-end') +
+                            UI.th('QUANT. TOTAL REVISADA', 'text-end') +
+                            UI.th('ORÇADO (R$)', 'text-end') +
+                            UI.th('AÇÕES', 'text-end')
+                        )
+                    ) +
+                    UI.tbody(rows),
+                    'table table-bordered table-sm align-middle lanc-sheet-table grade-sheet-table mb-0'
+                )
+            );
+        };
+
+        let tableHtml = '';
+        if (this.abaAtiva === 'infra')
+        {
+            tableHtml = buildTableInfra(visiveis);
+        }
+        else if (this.abaAtiva === 'habitacao')
+        {
+            tableHtml = buildTableHabitacao(visiveis);
+        }
+        else
+        {
+            let onlyHab = visiveis.filter(function(x) { return x.categoria === 'habitacao'; });
+            let onlyInf = visiveis.filter(function(x) { return x.categoria === 'infra'; });
+            tableHtml =
+                UI.div('mb-3',
+                    UI.div('small fw-bold text-uppercase text-muted mb-1', UI.icon('bi-house-door-fill', 'me-1') + 'Base de Habitação (por Blocos / Aptos)') +
+                    buildTableHabitacao(onlyHab)
+                ) +
+                UI.div('',
+                    UI.div('small fw-bold text-uppercase text-muted mb-1', UI.icon('bi-signpost-split-fill', 'me-1') + 'Base de Infra (Quant. Inicial / Revisada)') +
+                    buildTableInfra(onlyInf)
+                );
+        }
+
+        if (apenasTabela && jQuery('#grade-tables-wrap').length)
+        {
+            jQuery('#grade-tables-wrap').html(tableHtml);
             return;
         }
 
@@ -943,7 +1220,7 @@ class ProducaoGradesView extends View
                     return r.statusBadge((o.base_codigo ? '[' + o.base_codigo + '] ' : '') + o.nome, 'primary', 'producao-count-pill');
                 }).join(' ')
             )
-            : UI.small('Nenhuma obra vinculada ainda — clique em "Aplicar em Obra" para alimentar os painéis de uma obra.', 'text-muted d-block mb-2');
+            : UI.small('Clique diretamente em qualquer célula da tabela abaixo para editar a base da grade (pressione Enter para descer).', 'text-muted d-block mb-2');
 
         let abas = UI.div(
             'producao-scope-segmented',
@@ -975,39 +1252,25 @@ class ProducaoGradesView extends View
             )
         );
 
+        let qtdAlt = Object.keys(this.alteracoesGrade).length;
+        let inlineSaveBar = UI.div(
+            'alert alert-warning d-flex align-items-center justify-content-between flex-wrap gap-2 py-2 px-3 mt-2 mb-0 small' + (qtdAlt === 0 ? ' d-none' : ''),
+            UI.span('fw-semibold', UI.icon('bi-pencil-fill', 'me-1') + UI.span('', qtdAlt + ' item(ns) editado(s) aguardando gravação', { id: 'grade-inline-dirty-label' })) +
+            UI.div('d-flex align-items-center gap-2',
+                UI.button('btn-grade-descartar-inline', 'Descartar', 'btn-outline-secondary btn-sm') +
+                UI.button('btn-grade-salvar-inline', UI.icon('bi-check2-circle', 'me-1') + 'Salvar Alterações da Grade', 'btn-primary btn-sm')
+            ),
+            { id: 'grade-inline-save-bar' }
+        );
+
         let headerActions =
             UI.button('btn-grade-importar-planilha', UI.icon('bi-file-earmark-arrow-up', 'me-1') + 'Importar Excel', 'btn-outline-secondary btn-sm') +
             UI.button('', UI.icon('bi-send-check', 'me-1') + 'Aplicar em Obra', 'btn-primary btn-sm btn-grade-aplicar-obra', { 'data-id': String(g.id) });
 
-        let tableHtml = UI.div(
-            'lanc-sheet-scroll',
-            UI.table(
-                UI.thead(
-                    UI.tr(
-                        UI.th('ITEM', 'text-center', { rowspan: '2' }) +
-                        UI.th('COMP.', 'text-center', { rowspan: '2' }) +
-                        UI.th('DESCRIÇÃO DA TAREFA', 'text-start', { rowspan: '2' }) +
-                        UI.th('UND.', 'text-center', { rowspan: '2' }) +
-                        UI.th('QUANT. TOTAL', 'text-end', { rowspan: '2' }) +
-                        UI.th('QUANT. POR APTO', 'text-center', { colspan: '2' }) +
-                        UI.th('QTDE DIVISÃO', 'text-end', { rowspan: '2' }) +
-                        UI.th('ORÇADO (R$)', 'text-end', { rowspan: '2' }) +
-                        UI.th('AÇÕES', 'text-end', { rowspan: '2' })
-                    ) +
-                    UI.tr(
-                        UI.th('PREV.', 'text-end') +
-                        UI.th('REAL', 'text-end')
-                    )
-                ) +
-                UI.tbody(rowsHtml, '', { id: 'grade-itens-tbody' }),
-                'table table-bordered table-sm align-middle lanc-sheet-table grade-sheet-table mb-0'
-            )
-        );
-
         jQuery('#grades-detalhe-container').html(
             r.card(
                 UI.icon('bi-table', 'me-1') + AppApi.esc(g.nome) + ' ' + r.statusBadge(AppApi.esc(g.tipo_empreendimento), 'info', 'producao-count-pill ms-1'),
-                obrasBadges + toolbar + tableHtml,
+                obrasBadges + toolbar + UI.div('', tableHtml, { id: 'grade-tables-wrap' }) + inlineSaveBar,
                 '',
                 'h-100',
                 headerActions
@@ -1123,6 +1386,7 @@ class ProducaoGradesView extends View
         jQuery('#gitem-unidade').val(item ? (item.unidade || '') : '');
         jQuery('#gitem-ordem').val(item ? String(item.ordem || 0) : '0');
         jQuery('#gitem-qtd-total').val(item ? Number(item.quantidade_total || 0).toFixed(2) : '0');
+        jQuery('#gitem-qtd-revisada').val(item && item.quantidade_revisada !== null && Number(item.quantidade_revisada) > 0 ? Number(item.quantidade_revisada).toFixed(2) : '');
         jQuery('#gitem-divisao').val(item ? Number(item.qtd_divisao || 1).toFixed(2) : '1.00');
         jQuery('#gitem-real').val(item ? Number(item.qtd_por_apto_real || 0).toFixed(2) : '0');
         jQuery('#gitem-orcado').val(item ? Number(item.valor_orcado || 0).toFixed(2) : '0');
@@ -1147,6 +1411,7 @@ class ProducaoGradesView extends View
             unidade: String(jQuery('#gitem-unidade').val() || '').trim().toUpperCase(),
             ordem: Number(jQuery('#gitem-ordem').val() || 0),
             quantidade_total: Number(jQuery('#gitem-qtd-total').val() || 0),
+            quantidade_revisada: jQuery('#gitem-qtd-revisada').val() !== '' ? Number(jQuery('#gitem-qtd-revisada').val()) : null,
             qtd_divisao: Math.max(0.01, Number(jQuery('#gitem-divisao').val() || 1)),
             qtd_por_apto_real: Number(jQuery('#gitem-real').val() || 0),
             valor_orcado: AppApi.parseMoney(jQuery('#gitem-orcado').val()),

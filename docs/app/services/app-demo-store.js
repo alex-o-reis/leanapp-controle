@@ -911,6 +911,7 @@ class AppDemoStore
                             nome: n.nome,
                             unidade: n.unidade || '',
                             quantidade_total: Math.round(qtdTotal * 10000) / 10000,
+                            quantidade_revisada: (n.quantidade_revisada !== undefined && n.quantidade_revisada !== null && Number(n.quantidade_revisada) > 0) ? Math.round(Number(n.quantidade_revisada) * 10000) / 10000 : null,
                             qtd_divisao: Math.round(qtdDiv * 10000) / 10000,
                             qtd_por_apto_prev: Math.round(qtdPrev * 10000) / 10000,
                             qtd_por_apto_real: Math.round(qtdReal * 10000) / 10000,
@@ -1080,22 +1081,34 @@ class AppDemoStore
                     if (!no) { return; }
 
                     if (it.quantidade_total !== undefined) { no.quantidade_total = Math.max(0, Number(it.quantidade_total || 0)); }
+                    if (it.quantidade_revisada !== undefined) { no.quantidade_revisada = (it.quantidade_revisada !== null && it.quantidade_revisada !== '' && Number(it.quantidade_revisada) > 0) ? Number(it.quantidade_revisada) : null; }
                     if (it.qtd_divisao !== undefined) { no.qtd_divisao = Math.max(0.0001, Number(it.qtd_divisao || 1)); }
                     if (it.qtd_por_apto_real !== undefined) { no.qtd_por_apto_real = Math.max(0, Number(it.qtd_por_apto_real || 0)); }
 
                     let qtdTotal = Number(no.quantidade_total || 0);
+                    let qtdRev = (no.quantidade_revisada !== undefined && no.quantidade_revisada !== null && Number(no.quantidade_revisada) > 0) ? Number(no.quantidade_revisada) : 0;
+                    let qtdEfetiva = qtdRev > 0 ? qtdRev : qtdTotal;
                     let qtdDiv = Math.max(0.0001, Number(no.qtd_divisao || 1));
                     let qtdReal = (no.qtd_por_apto_real !== undefined && no.qtd_por_apto_real !== null) ? Number(no.qtd_por_apto_real) : (qtdTotal / qtdDiv);
 
                     let blocosObj = (it.blocos && typeof it.blocos === 'object') ? it.blocos : {};
                     let totalAptosMes = 0;
-                    Object.keys(blocosObj).forEach(function(bk) { totalAptosMes += Math.max(0, Number(blocosObj[bk] || 0)); });
-                    let prodQtdMes = Math.round(qtdReal * totalAptosMes * 10000) / 10000;
+                    let prodQtdMes = 0;
+                    let isInfra = no.categoria === 'infra' || (it.producao_qtd_mes !== undefined && !it.blocos);
+                    if (isInfra)
+                    {
+                        prodQtdMes = Math.max(0, Math.round(Number(it.producao_qtd_mes || 0) * 10000) / 10000);
+                    }
+                    else
+                    {
+                        Object.keys(blocosObj).forEach(function(bk) { totalAptosMes += Math.max(0, Number(blocosObj[bk] || 0)); });
+                        prodQtdMes = Math.round(qtdReal * totalAptosMes * 10000) / 10000;
+                    }
 
                     let orc = Number(no.valor_orcado || 0);
                     let val = 0;
-                    if (qtdTotal > 0 && orc > 0) { val = Math.round((prodQtdMes / qtdTotal) * orc * 100) / 100; }
-                    else if (qtdDiv > 0 && orc > 0) { val = Math.round((totalAptosMes / qtdDiv) * orc * 100) / 100; }
+                    if (qtdEfetiva > 0 && orc > 0) { val = Math.round((prodQtdMes / qtdEfetiva) * orc * 100) / 100; }
+                    else if (!isInfra && qtdDiv > 0 && orc > 0) { val = Math.round((totalAptosMes / qtdDiv) * orc * 100) / 100; }
                     else { val = Math.max(0, Math.round(Number(it.valor_mes || 0) * 100) / 100); }
 
                     let obs = String(it.observacoes || '').trim();
@@ -1103,7 +1116,7 @@ class AppDemoStore
                     {
                         return Number(l.obra_id) === obraId && Number(l.no_id) === noId && l.competencia === comp;
                     });
-                    if (totalAptosMes <= 0 && val <= 0 && !obs)
+                    if (prodQtdMes <= 0 && totalAptosMes <= 0 && val <= 0 && !obs)
                     {
                         if (idx >= 0)
                         {
@@ -1282,6 +1295,34 @@ class AppDemoStore
                         obras_vinculadas: db.obras.filter(function(o) { return Number(o.grade_id) === Number(g.id); })
                     });
                 });
+            }
+            if (m === 'POST' && subAction === 'itens_lote')
+            {
+                let gid = Number((data && data.grade_id) || 0);
+                let itens = Array.isArray(data && data.itens) ? data.itens : [];
+                let salvos = 0;
+                itens.forEach(function(it)
+                {
+                    let idx = db.producao_grade_itens.findIndex(function(x) { return Number(x.id) === Number(it.id) && Number(x.grade_id) === gid; });
+                    if (idx < 0) { return; }
+                    let q = Math.max(0, Number(it.quantidade_total || 0));
+                    let d = Math.max(0.0001, Number(it.qtd_divisao || 1));
+                    let rev = (it.quantidade_revisada !== undefined && it.quantidade_revisada !== null && it.quantidade_revisada !== '' && Number(it.quantidade_revisada) > 0) ? Number(it.quantidade_revisada) : null;
+                    db.producao_grade_itens[idx] = Object.assign({}, db.producao_grade_itens[idx], {
+                        codigo: String(it.codigo || '').trim(),
+                        codigo_composicao: String(it.codigo_composicao || '').trim(),
+                        nome: String(it.nome || db.producao_grade_itens[idx].nome).trim(),
+                        unidade: String(it.unidade || '').trim().toUpperCase(),
+                        quantidade_total: q,
+                        quantidade_revisada: rev,
+                        qtd_divisao: d,
+                        qtd_por_apto_real: it.qtd_por_apto_real !== undefined ? Number(it.qtd_por_apto_real) : Math.round((q / d) * 10000) / 10000,
+                        valor_orcado: Math.max(0, Number(it.valor_orcado || 0))
+                    });
+                    salvos++;
+                });
+                AppDemoStore.saveDb(db);
+                return { message: salvos + ' item(ns) da grade salvos com sucesso!', saved_count: salvos };
             }
             if (m === 'POST' && subAction === 'item')
             {

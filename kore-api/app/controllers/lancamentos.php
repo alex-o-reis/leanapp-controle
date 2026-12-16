@@ -196,6 +196,9 @@ class Lancamentos extends Controller
 
                 $orcado = (float) ($n['valor_orcado'] ?? 0);
                 $qtdTotal = (float) ($n['quantidade_total'] ?? 0);
+                $qtdRev = ($n['quantidade_revisada'] !== null && $n['quantidade_revisada'] !== '')
+                    ? (float) $n['quantidade_revisada']
+                    : null;
                 $qtdDiv = (float) ($n['qtd_divisao'] ?? 1);
                 if ($qtdDiv <= 0)
                 {
@@ -245,6 +248,7 @@ class Lancamentos extends Controller
                     'nome' => $n['nome'],
                     'unidade' => $n['unidade'] ?? '',
                     'quantidade_total' => round($qtdTotal, 4),
+                    'quantidade_revisada' => $qtdRev !== null ? round($qtdRev, 4) : null,
                     'qtd_divisao' => round($qtdDiv, 4),
                     'qtd_por_apto_prev' => round($qtdPrev, 4),
                     'qtd_por_apto_real' => round($qtdReal, 4),
@@ -544,7 +548,7 @@ class Lancamentos extends Controller
         $pdo = Model::getPdo();
         $nosMap = [];
         $rowsNos = Model::query(
-            "SELECT id, valor_orcado, quantidade_total, qtd_divisao, qtd_por_apto_real FROM producao_nos WHERE obra_id = ?",
+            "SELECT id, categoria, valor_orcado, quantidade_total, quantidade_revisada, qtd_divisao, qtd_por_apto_real FROM producao_nos WHERE obra_id = ?",
             [$obraId]
         )->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rowsNos as $r)
@@ -563,7 +567,7 @@ class Lancamentos extends Controller
             $stmtFind = $pdo->prepare("SELECT id FROM producao_lancamentos WHERE obra_id = ? AND no_id = ? AND competencia = ? LIMIT 1");
             $stmtUpdNo = $pdo->prepare(
                 "UPDATE producao_nos
-                 SET quantidade_total = ?, qtd_divisao = ?, qtd_por_apto_real = ?, updated_at = CURRENT_TIMESTAMP
+                 SET quantidade_total = ?, quantidade_revisada = ?, qtd_divisao = ?, qtd_por_apto_real = ?, updated_at = CURRENT_TIMESTAMP
                  WHERE id = ?"
             );
             $stmtIns = $pdo->prepare(
@@ -594,6 +598,11 @@ class Lancamentos extends Controller
                 $qtdTotal = array_key_exists('quantidade_total', $item)
                     ? max(0.0, round((float) $item['quantidade_total'], 4))
                     : (float) ($noAtual['quantidade_total'] ?? 0);
+                $qtdRev = array_key_exists('quantidade_revisada', $item)
+                    ? (($item['quantidade_revisada'] !== '' && $item['quantidade_revisada'] !== null && (float) $item['quantidade_revisada'] > 0)
+                        ? round((float) $item['quantidade_revisada'], 4)
+                        : null)
+                    : (($noAtual['quantidade_revisada'] !== null && $noAtual['quantidade_revisada'] !== '') ? (float) $noAtual['quantidade_revisada'] : null);
                 $qtdDiv = array_key_exists('qtd_divisao', $item)
                     ? max(0.0001, round((float) $item['qtd_divisao'], 4))
                     : max(0.0001, (float) ($noAtual['qtd_divisao'] ?? 1));
@@ -603,41 +612,56 @@ class Lancamentos extends Controller
                     : ($noAtual['qtd_por_apto_real'] !== null ? (float) $noAtual['qtd_por_apto_real'] : round($qtdPrev, 4));
 
                 // Atualiza parâmetros físicos da atividade quando editados na grade
-                if (array_key_exists('quantidade_total', $item) || array_key_exists('qtd_divisao', $item) || array_key_exists('qtd_por_apto_real', $item))
+                if (
+                    array_key_exists('quantidade_total', $item) ||
+                    array_key_exists('quantidade_revisada', $item) ||
+                    array_key_exists('qtd_divisao', $item) ||
+                    array_key_exists('qtd_por_apto_real', $item)
+                )
                 {
-                    $stmtUpdNo->execute([$qtdTotal, $qtdDiv, $qtdReal, $noId]);
+                    $stmtUpdNo->execute([$qtdTotal, $qtdRev, $qtdDiv, $qtdReal, $noId]);
                 }
 
-                // Processa lançamentos por bloco (BL 1, BL 2...)
+                // Processa lançamento: Infra usa quantidade mensal direta; Habitação usa blocos (BL 1, BL 2...)
                 $blocosLimpo = [];
                 $totalAptosMes = 0.0;
-                if (isset($item['blocos']) && is_array($item['blocos']))
+                $isInfraDireta = ($noAtual['categoria'] === 'infra') || (array_key_exists('producao_qtd_mes', $item) && !isset($item['blocos']));
+
+                if ($isInfraDireta)
                 {
-                    foreach ($item['blocos'] as $bk => $bv)
-                    {
-                        $vNum = max(0.0, round((float) $bv, 4));
-                        $blocosLimpo[(string) $bk] = $vNum;
-                        $totalAptosMes += $vNum;
-                    }
-                    $totalAptosMes = round($totalAptosMes, 4);
+                    $producaoQtdMes = max(0.0, round((float) ($item['producao_qtd_mes'] ?? 0), 4));
                 }
-                elseif (isset($item['total_aptos_mes']))
+                else
                 {
-                    $totalAptosMes = max(0.0, round((float) $item['total_aptos_mes'], 4));
+                    if (isset($item['blocos']) && is_array($item['blocos']))
+                    {
+                        foreach ($item['blocos'] as $bk => $bv)
+                        {
+                            $vNum = max(0.0, round((float) $bv, 4));
+                            $blocosLimpo[(string) $bk] = $vNum;
+                            $totalAptosMes += $vNum;
+                        }
+                        $totalAptosMes = round($totalAptosMes, 4);
+                    }
+                    elseif (isset($item['total_aptos_mes']))
+                    {
+                        $totalAptosMes = max(0.0, round((float) $item['total_aptos_mes'], 4));
+                    }
+                    $producaoQtdMes = round($qtdReal * $totalAptosMes, 4);
                 }
 
-                $producaoQtdMes = round($qtdReal * $totalAptosMes, 4);
+                $qtdEfetiva = ($qtdRev !== null && $qtdRev > 0) ? $qtdRev : $qtdTotal;
 
                 // Converte produção física para valor financeiro (R$) automaticamente para alimentar as 3 visões
-                if (array_key_exists('valor_mes', $item) && $item['valor_mes'] !== null && $item['valor_mes'] !== '' && !isset($item['blocos']))
+                if (array_key_exists('valor_mes', $item) && $item['valor_mes'] !== null && $item['valor_mes'] !== '' && !isset($item['blocos']) && !array_key_exists('producao_qtd_mes', $item))
                 {
                     $valorMes = $this->parseMoney($item['valor_mes']);
                 }
-                elseif ($qtdTotal > 0 && $orcado > 0)
+                elseif ($qtdEfetiva > 0 && $orcado > 0)
                 {
-                    $valorMes = round(($producaoQtdMes / $qtdTotal) * $orcado, 2);
+                    $valorMes = round(($producaoQtdMes / $qtdEfetiva) * $orcado, 2);
                 }
-                elseif ($qtdDiv > 0 && $orcado > 0)
+                elseif (!$isInfraDireta && $qtdDiv > 0 && $orcado > 0)
                 {
                     $valorMes = round(($totalAptosMes / $qtdDiv) * $orcado, 2);
                 }
@@ -650,13 +674,13 @@ class Lancamentos extends Controller
                 $respItem = trim((string) ($item['responsavel'] ?? '')) ?: $responsavel;
                 $pctMes = $orcado > 0
                     ? round(($valorMes / $orcado) * 100, 2)
-                    : ($qtdTotal > 0 ? round(($producaoQtdMes / $qtdTotal) * 100, 2) : 0.0);
+                    : ($qtdEfetiva > 0 ? round(($producaoQtdMes / $qtdEfetiva) * 100, 2) : 0.0);
                 $blocosJson = json_encode($blocosLimpo, JSON_UNESCAPED_UNICODE);
 
                 $stmtFind->execute([$obraId, $noId, $competencia]);
                 $ex = $stmtFind->fetch(PDO::FETCH_ASSOC);
 
-                if ($totalAptosMes <= 0 && $valorMes <= 0 && $obs === '')
+                if ($producaoQtdMes <= 0 && $totalAptosMes <= 0 && $valorMes <= 0 && $obs === '')
                 {
                     if ($ex)
                     {
@@ -832,7 +856,7 @@ class Lancamentos extends Controller
 
         foreach (array_unique($noIds) as $noId)
         {
-            $no = Model::query("SELECT id, valor_orcado, quantidade_total, status FROM producao_nos WHERE id = ? LIMIT 1", [$noId])->fetch(PDO::FETCH_ASSOC);
+            $no = Model::query("SELECT id, valor_orcado, quantidade_total, quantidade_revisada, status FROM producao_nos WHERE id = ? LIMIT 1", [$noId])->fetch(PDO::FETCH_ASSOC);
             if (!$no)
             {
                 continue;
@@ -857,13 +881,15 @@ class Lancamentos extends Controller
 
             $orcado = (float) ($no['valor_orcado'] ?? 0);
             $qtdTotal = (float) ($no['quantidade_total'] ?? 0);
+            $qtdRev = ($no['quantidade_revisada'] !== null && $no['quantidade_revisada'] !== '') ? (float) $no['quantidade_revisada'] : 0.0;
+            $qtdEfetiva = $qtdRev > 0 ? $qtdRev : $qtdTotal;
             if ($orcado > 0)
             {
                 $progresso = round(min(999.99, ($somaTotal / $orcado) * 100.0), 2);
             }
-            elseif ($qtdTotal > 0)
+            elseif ($qtdEfetiva > 0)
             {
-                $progresso = round(min(999.99, ($somaQtd / $qtdTotal) * 100.0), 2);
+                $progresso = round(min(999.99, ($somaQtd / $qtdEfetiva) * 100.0), 2);
             }
             else
             {
