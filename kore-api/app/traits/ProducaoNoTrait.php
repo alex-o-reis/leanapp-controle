@@ -1,0 +1,21 @@
+<?php
+
+/**
+ * Auto-generated Trait for table `producao_nos` by Kore ModelGenerator.
+ * DO NOT EDIT MANUALLY.
+ */
+trait ProducaoNoTrait
+{
+    public $ID;
+    public $OBRA_ID;
+    public $CATEGORIA;
+    public $PARENT_ID;
+    public $CODIGO;
+    public $NOME;
+    public $STATUS = 'nao_iniciado';
+    public $PROGRESSO = 0.00;
+    public $ORDEM = 0;
+    public $OBSERVACOES;
+    public $CREATED_AT;
+    public $UPDATED_AT;
+}

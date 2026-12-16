@@ -131,7 +131,8 @@ class Obras extends Controller
             return $this->error('ID da obra não informado.', 400);
         }
 
-        // Ponto de extensão: adicione aqui checagens de vínculo com tabelas do módulo antes de excluir.
+        // Remove árvores de Produção vinculadas antes de excluir a obra para evitar registros órfãos.
+        Model::query("DELETE FROM producao_nos WHERE obra_id = ?", [(int) $id]);
 
         Model::query("DELETE FROM obras WHERE id = ?", [(int) $id]);
         return $this->json(['message' => 'Obra removida com sucesso.']);
