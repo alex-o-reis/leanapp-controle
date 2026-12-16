@@ -26,7 +26,8 @@ const KoreConfig = {
                 { title: 'Habitação', url: '#/producao/habitacao', icon: 'bi-house-door-fill' },
                 { title: 'Infra', url: '#/producao/infra', icon: 'bi-signpost-split-fill' },
                 { title: 'Lançamento de Produção', url: '#/producao/lancamento', icon: 'bi-pencil-square' },
-                { title: 'Produção Lançada', url: '#/producao/lancada', icon: 'bi-calendar2-range-fill' }
+                { title: 'Produção Lançada', url: '#/producao/lancada', icon: 'bi-calendar2-range-fill' },
+                { title: 'Cadastro de Grade', url: '#/producao/grades', icon: 'bi-table' }
             ]
         },
         { title: 'Bases e Obras', url: '#/obras', icon: 'bi-building' }

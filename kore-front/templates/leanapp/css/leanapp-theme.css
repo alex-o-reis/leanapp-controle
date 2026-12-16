@@ -2007,7 +2007,26 @@ select.form-select::picker-icon,
     padding: 2px 4px;
     border-radius: 4px;
     color: #0F172A;
+    -moz-appearance: textfield;
     transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.lanc-sheet-input::-webkit-outer-spin-button,
+.lanc-sheet-input::-webkit-inner-spin-button
+{
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.grade-sheet-table
+{
+    min-width: 720px !important;
+    font-size: 0.74rem;
+}
+
+.grade-sheet-table .lanc-col-desc
+{
+    min-width: 165px;
 }
 
 .lanc-sheet-input:hover

@@ -443,9 +443,13 @@ class ProducaoView extends View
         });
 
         // Troca de escopo segmentado (Todas as abas | Habitação | Infra)
-        jQuery(document).on('click.producaoView', '.producao-scope-btn, .producao-split-item', function()
+        jQuery(document).on('click.producaoView', '.producao-scope-btn[data-scope], .producao-split-item[data-scope]', function()
         {
-            let scope = String(jQuery(this).attr('data-scope') || 'todas').toLowerCase();
+            let scope = String(jQuery(this).attr('data-scope') || '').toLowerCase();
+            if (!scope)
+            {
+                return;
+            }
             let alvo = '#/producao/' + scope;
             if (window.location.hash !== alvo)
             {

@@ -16,4 +16,5 @@ trait ObraTrait
     public $CREATED_AT;
     public $UPDATED_AT;
     public $BLOCOS_CONFIG;
+    public $GRADE_ID;
 }

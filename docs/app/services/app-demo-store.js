@@ -239,6 +239,14 @@ class AppDemoStore
                     {
                         parsed.seq.producao_lancamentos = 1;
                     }
+                    if (!parsed.seq.producao_grades)
+                    {
+                        parsed.seq.producao_grades = 1;
+                    }
+                    if (!parsed.seq.producao_grade_itens)
+                    {
+                        parsed.seq.producao_grade_itens = 1;
+                    }
                     let dirty = false;
                     if (!Array.isArray(parsed.producao_nos))
                     {
@@ -261,6 +269,13 @@ class AppDemoStore
                         parsed.producao_lancamentos = AppDemoStore.buildDefaultLancamentos(parsed.producao_nos, parsed.seq);
                         dirty = true;
                     }
+                    if (!Array.isArray(parsed.producao_grades) || !Array.isArray(parsed.producao_grade_itens))
+                    {
+                        let defG = AppDemoStore.buildDefaultGrades(parsed.seq);
+                        parsed.producao_grades = defG.grades;
+                        parsed.producao_grade_itens = defG.itens;
+                        dirty = true;
+                    }
                     if (dirty)
                     {
                         AppDemoStore.saveDb(parsed);
@@ -271,7 +286,7 @@ class AppDemoStore
             catch (e) {}
         }
 
-        let seq = { bases: 3, obras: 5, producao_nos: 1, producao_lancamentos: 1 };
+        let seq = { bases: 3, obras: 5, producao_nos: 1, producao_lancamentos: 1, producao_grades: 1, producao_grade_itens: 1 };
         let obras = [
             { id: 1, base_id: 1, nome: 'Morada do Sol', coordenador: 'Carlos Alexandre Azevedo Genovez', gerente: 'Gerente Morada do Sol', meta_percentual: 95, ativo: 1 },
             { id: 2, base_id: 1, nome: 'Parque Pontal', coordenador: 'Carlos Alexandre Azevedo Genovez', gerente: 'Gerente Parque Pontal', meta_percentual: 95, ativo: 1 },
@@ -285,6 +300,7 @@ class AppDemoStore
             producaoNos = producaoNos.concat(AppDemoStore.buildDefaultProducaoNos(o.id, seq));
         });
         let producaoLancamentos = AppDemoStore.buildDefaultLancamentos(producaoNos, seq);
+        let defGrades = AppDemoStore.buildDefaultGrades(seq);
 
         let db = {
             seq: seq,
@@ -294,11 +310,58 @@ class AppDemoStore
             ],
             obras: obras,
             producao_nos: producaoNos,
-            producao_lancamentos: producaoLancamentos
+            producao_lancamentos: producaoLancamentos,
+            producao_grades: defGrades.grades,
+            producao_grade_itens: defGrades.itens
         };
 
         AppDemoStore.saveDb(db);
         return db;
+    }
+
+    /**
+     * Gera grades modelo padrão (Torre Vertical e Condomínio Horizontal) para o modo demo.
+     */
+    static buildDefaultGrades(seqObj)
+    {
+        let grades = [];
+        let itens = [];
+        let addGrade = function(nome, tipo, desc, blocos)
+        {
+            let id = seqObj.producao_grades++;
+            grades.push({ id: id, nome: nome, tipo_empreendimento: tipo, descricao: desc, blocos_padrao: blocos, ativo: 1 });
+            return id;
+        };
+        let addItem = function(gid, cat, pid, cod, comp, nome, un, qtd, div, orc, ord)
+        {
+            let id = seqObj.producao_grade_itens++;
+            let d = Math.max(0.0001, Number(div || 1));
+            let q = Number(qtd || 0);
+            itens.push({
+                id: id, grade_id: gid, categoria: cat, parent_id: pid, codigo: cod,
+                codigo_composicao: comp || '', nome: nome, unidade: un || '',
+                quantidade_total: q, qtd_divisao: d, qtd_por_apto_real: Math.round((q / d) * 10000) / 10000,
+                valor_orcado: Number(orc || 0), ordem: ord || 0, observacoes: ''
+            });
+            return id;
+        };
+
+        let g1 = addGrade('Residencial Vertical — Padrão Torre', 'Torre Vertical', 'Grade padrão para torres residenciais com fundação, superestrutura, acabamentos e infra.', ['BL 1']);
+        let g1f1 = addItem(g1, 'habitacao', null, '01', '', 'FUNDAÇÃO TORRE / GARAGEM', '', 0, 1, 0, 1);
+        let g1s1 = addItem(g1, 'habitacao', g1f1, '01.01', '', 'SERVIÇOS PRELIMINARES', '', 0, 1, 0, 1);
+        addItem(g1, 'habitacao', g1s1, '01.01.01', 'C.241', 'LOCAÇÃO DE OBRA (COM GABARITO)', 'M2', 1920, 1, 48500, 1);
+        let g1f2 = addItem(g1, 'habitacao', null, '02', '', 'TORRE RESIDENCIAL', '', 0, 1, 0, 2);
+        addItem(g1, 'habitacao', g1f2, '02.01', 'C.210', 'ESTRUTURA DE CONCRETO ARMADO', 'M2', 12800, 160, 6400000, 1);
+        let g1i1 = addItem(g1, 'infra', null, '09', '', 'TERRAPLENAGEM', '', 0, 1, 0, 1);
+        addItem(g1, 'infra', g1i1, '09.01', 'C.501', 'LIMPEZA, CORTE E ATERRO', 'M3', 4200, 1, 340000, 1);
+
+        let g2 = addGrade('Condomínio Horizontal — Casas & Infra', 'Condomínio Horizontal', 'Grade para condomínios de casas divididos por quadras.', ['QD 1', 'QD 2']);
+        let g2f1 = addItem(g2, 'habitacao', null, '01', '', 'CASAS — INFRA E SUPRAESTRUTURA', '', 0, 1, 0, 1);
+        addItem(g2, 'habitacao', g2f1, '01.01', 'C.110', 'FUNDAÇÃO EM RADIER DE CONCRETO', 'M2', 6000, 100, 1800000, 1);
+        let g2i1 = addItem(g2, 'infra', null, '05', '', 'INFRAESTRUTURA VIÁRIA', '', 0, 1, 0, 1);
+        addItem(g2, 'infra', g2i1, '05.01', 'C.560', 'PAVIMENTAÇÃO INTERTRAVADA', 'M2', 5400, 1, 980000, 1);
+
+        return { grades: grades, itens: itens };
     }
 
     static saveDb(db)
@@ -1101,6 +1164,296 @@ class AppDemoStore
                 AppDemoStore.syncDemoNodesFromLancamentos(db, atual.obra_id, [atual.no_id]);
                 AppDemoStore.saveDb(db);
                 return { message: 'Lançamento excluído e acumulado recalculado com sucesso.' };
+            }
+        }
+
+        if (resource === 'grades')
+        {
+            let subAction = parts[1] ? String(parts[1]).toLowerCase() : '';
+            let subId = parts[2] ? Number(parts[2]) : null;
+            let buildPreOrder = function(rows)
+            {
+                let children = {};
+                let parentSet = {};
+                rows.forEach(function(r)
+                {
+                    let pid = r.parent_id ? Number(r.parent_id) : 0;
+                    if (!children[pid]) { children[pid] = []; }
+                    children[pid].push(r);
+                    if (pid > 0) { parentSet[pid] = true; }
+                });
+                let out = [];
+                let walk = function(pid, nivel)
+                {
+                    (children[pid] || []).forEach(function(r)
+                    {
+                        let isParent = !!parentSet[Number(r.id)];
+                        let q = Number(r.quantidade_total || 0);
+                        let d = Math.max(0.0001, Number(r.qtd_divisao || 1));
+                        let prev = Math.round((q / d) * 10000) / 10000;
+                        out.push(Object.assign({}, r, {
+                            nivel: nivel, is_parent: isParent, qtd_por_apto_prev: prev,
+                            qtd_por_apto_real: (r.qtd_por_apto_real !== undefined && r.qtd_por_apto_real !== null) ? Number(r.qtd_por_apto_real) : prev
+                        }));
+                        if (isParent) { walk(Number(r.id), nivel + 1); }
+                    });
+                };
+                walk(0, 0);
+                return out;
+            };
+
+            if (m === 'GET' && id)
+            {
+                let g = (db.producao_grades || []).find(function(x) { return Number(x.id) === id; });
+                if (!g) { throw new Error('Grade não encontrada.'); }
+                let itens = (db.producao_grade_itens || []).filter(function(it) { return Number(it.grade_id) === id; });
+                let obrasVinc = db.obras.filter(function(o) { return Number(o.grade_id) === id; });
+                return Object.assign({}, g, { itens: buildPreOrder(itens), obras_vinculadas: obrasVinc });
+            }
+            if (m === 'GET')
+            {
+                return (db.producao_grades || []).map(function(g)
+                {
+                    let its = (db.producao_grade_itens || []).filter(function(it) { return Number(it.grade_id) === Number(g.id); });
+                    let pSet = {};
+                    its.forEach(function(it) { if (it.parent_id) { pSet[Number(it.parent_id)] = true; } });
+                    let folhas = its.filter(function(it) { return !pSet[Number(it.id)]; });
+                    let orc = folhas.reduce(function(acc, it) { return acc + Number(it.valor_orcado || 0); }, 0);
+                    return Object.assign({}, g, {
+                        total_itens: its.length,
+                        total_folhas: folhas.length,
+                        total_hab: folhas.filter(function(it) { return it.categoria === 'habitacao'; }).length,
+                        total_inf: folhas.filter(function(it) { return it.categoria === 'infra'; }).length,
+                        orcado_total: Math.round(orc * 100) / 100,
+                        obras_vinculadas: db.obras.filter(function(o) { return Number(o.grade_id) === Number(g.id); })
+                    });
+                });
+            }
+            if (m === 'POST' && subAction === 'item')
+            {
+                let q = Math.max(0, Number((data && data.quantidade_total) || 0));
+                let d = Math.max(0.0001, Number((data && data.qtd_divisao) || 1));
+                let novo = {
+                    id: db.seq.producao_grade_itens++,
+                    grade_id: Number(data.grade_id),
+                    categoria: String(data.categoria || 'habitacao').toLowerCase(),
+                    parent_id: data.parent_id ? Number(data.parent_id) : null,
+                    codigo: String(data.codigo || '').trim(),
+                    codigo_composicao: String(data.codigo_composicao || '').trim(),
+                    nome: String(data.nome || '').trim(),
+                    unidade: String(data.unidade || '').trim().toUpperCase(),
+                    quantidade_total: q,
+                    qtd_divisao: d,
+                    qtd_por_apto_real: data.qtd_por_apto_real !== undefined ? Number(data.qtd_por_apto_real) : Math.round((q / d) * 10000) / 10000,
+                    valor_orcado: Math.max(0, Number(data.valor_orcado || 0)),
+                    ordem: Number(data.ordem || 0),
+                    observacoes: String(data.observacoes || '').trim()
+                };
+                db.producao_grade_itens.push(novo);
+                AppDemoStore.saveDb(db);
+                return { message: 'Item adicionado à grade!', data: novo };
+            }
+            if (m === 'PUT' && subAction === 'item' && subId)
+            {
+                let idx = db.producao_grade_itens.findIndex(function(x) { return Number(x.id) === subId; });
+                if (idx < 0) { throw new Error('Item da grade não encontrado.'); }
+                let cur = db.producao_grade_itens[idx];
+                let q = data.quantidade_total !== undefined ? Math.max(0, Number(data.quantidade_total)) : cur.quantidade_total;
+                let d = data.qtd_divisao !== undefined ? Math.max(0.0001, Number(data.qtd_divisao)) : cur.qtd_divisao;
+                db.producao_grade_itens[idx] = Object.assign({}, cur, {
+                    codigo: data.codigo !== undefined ? String(data.codigo).trim() : cur.codigo,
+                    codigo_composicao: data.codigo_composicao !== undefined ? String(data.codigo_composicao).trim() : cur.codigo_composicao,
+                    nome: String(data.nome || cur.nome).trim(),
+                    unidade: data.unidade !== undefined ? String(data.unidade).trim().toUpperCase() : cur.unidade,
+                    quantidade_total: q, qtd_divisao: d,
+                    qtd_por_apto_real: data.qtd_por_apto_real !== undefined ? Number(data.qtd_por_apto_real) : Math.round((q / d) * 10000) / 10000,
+                    valor_orcado: data.valor_orcado !== undefined ? Math.max(0, Number(data.valor_orcado)) : cur.valor_orcado,
+                    ordem: data.ordem !== undefined ? Number(data.ordem) : cur.ordem,
+                    observacoes: data.observacoes !== undefined ? String(data.observacoes).trim() : cur.observacoes
+                });
+                AppDemoStore.saveDb(db);
+                return { message: 'Item da grade atualizado!', data: db.producao_grade_itens[idx] };
+            }
+            if (m === 'DELETE' && subAction === 'item' && subId)
+            {
+                let ids = [];
+                let queue = [subId];
+                while (queue.length)
+                {
+                    let c = queue.shift();
+                    if (ids.indexOf(c) !== -1) { continue; }
+                    ids.push(c);
+                    db.producao_grade_itens.forEach(function(it) { if (Number(it.parent_id) === c) { queue.push(Number(it.id)); } });
+                }
+                db.producao_grade_itens = db.producao_grade_itens.filter(function(it) { return ids.indexOf(Number(it.id)) === -1; });
+                AppDemoStore.saveDb(db);
+                return { message: 'Item removido da grade.' };
+            }
+            if (m === 'POST' && subAction === 'duplicar')
+            {
+                let orig = db.producao_grades.find(function(x) { return Number(x.id) === Number(data.grade_id); });
+                if (!orig) { throw new Error('Grade não encontrada.'); }
+                let ngId = db.seq.producao_grades++;
+                db.producao_grades.push(Object.assign({}, orig, {
+                    id: ngId,
+                    nome: String(data.nome || (orig.nome + ' (Cópia)')).trim(),
+                    tipo_empreendimento: String(data.tipo_empreendimento || orig.tipo_empreendimento).trim()
+                }));
+                let ord = buildPreOrder(db.producao_grade_itens.filter(function(it) { return Number(it.grade_id) === Number(orig.id); }));
+                let oldToNew = {};
+                ord.forEach(function(it)
+                {
+                    let nid = db.seq.producao_grade_itens++;
+                    oldToNew[Number(it.id)] = nid;
+                    db.producao_grade_itens.push(Object.assign({}, it, {
+                        id: nid, grade_id: ngId,
+                        parent_id: (it.parent_id && oldToNew[Number(it.parent_id)]) ? oldToNew[Number(it.parent_id)] : null
+                    }));
+                });
+                AppDemoStore.saveDb(db);
+                return { message: 'Grade duplicada com sucesso!', id: ngId };
+            }
+            if (m === 'POST' && subAction === 'capturar_obra')
+            {
+                let obra = db.obras.find(function(o) { return Number(o.id) === Number(data.obra_id); });
+                if (!obra) { throw new Error('Obra não encontrada.'); }
+                let ngId = db.seq.producao_grades++;
+                db.producao_grades.push({
+                    id: ngId,
+                    nome: String(data.nome || ('Grade — ' + obra.nome)).trim(),
+                    tipo_empreendimento: String(data.tipo_empreendimento || 'Personalizado').trim(),
+                    descricao: String(data.descricao || ('Capturada da obra ' + obra.nome)).trim(),
+                    blocos_padrao: Array.isArray(obra.blocos_config) ? obra.blocos_config.slice() : ['BL 1'],
+                    ativo: 1
+                });
+                let ord = buildPreOrder(db.producao_nos.filter(function(n) { return Number(n.obra_id) === Number(obra.id); }));
+                let oldToNew = {};
+                ord.forEach(function(it)
+                {
+                    let nid = db.seq.producao_grade_itens++;
+                    oldToNew[Number(it.id)] = nid;
+                    db.producao_grade_itens.push({
+                        id: nid, grade_id: ngId, categoria: it.categoria,
+                        parent_id: (it.parent_id && oldToNew[Number(it.parent_id)]) ? oldToNew[Number(it.parent_id)] : null,
+                        codigo: it.codigo || '', codigo_composicao: it.codigo_composicao || '',
+                        nome: it.nome, unidade: it.unidade || '',
+                        quantidade_total: Number(it.quantidade_total || 0), qtd_divisao: Number(it.qtd_divisao || 1),
+                        qtd_por_apto_real: it.qtd_por_apto_real, valor_orcado: Number(it.valor_orcado || 0),
+                        ordem: Number(it.ordem || 0), observacoes: it.observacoes || ''
+                    });
+                });
+                AppDemoStore.saveDb(db);
+                return { message: 'Grade capturada da obra com sucesso!', id: ngId };
+            }
+            if (m === 'POST' && subAction === 'importar')
+            {
+                let gid = Number(data.grade_id || 0);
+                let itens = Array.isArray(data.itens) ? data.itens : [];
+                let catSet = {};
+                let pKeys = {};
+                itens.forEach(function(it) { catSet[it.categoria] = true; if (it.parent_key) { pKeys[it.parent_key] = true; } });
+                let cats = Object.keys(catSet);
+                if (data.modo === 'substituir')
+                {
+                    db.producao_grade_itens = db.producao_grade_itens.filter(function(it) { return !(Number(it.grade_id) === gid && cats.indexOf(it.categoria) !== -1); });
+                }
+                let keyToId = {};
+                itens.forEach(function(it, idx)
+                {
+                    let nid = db.seq.producao_grade_itens++;
+                    let isP = !!pKeys[it.temp_key];
+                    db.producao_grade_itens.push({
+                        id: nid, grade_id: gid, categoria: it.categoria,
+                        parent_id: (it.parent_key && keyToId[it.parent_key]) ? keyToId[it.parent_key] : null,
+                        codigo: it.codigo || '', codigo_composicao: it.codigo_composicao || '',
+                        nome: it.nome, unidade: it.unidade || '',
+                        quantidade_total: isP ? 0 : Number(it.quantidade_total || 0),
+                        qtd_divisao: Math.max(0.0001, Number(it.qtd_divisao || 1)),
+                        qtd_por_apto_real: isP ? null : Number(it.qtd_por_apto_real || 0),
+                        valor_orcado: isP ? 0 : Number(it.valor_orcado || 0),
+                        ordem: Number(it.ordem || (idx + 1)), observacoes: it.observacoes || ''
+                    });
+                    keyToId[it.temp_key] = nid;
+                });
+                AppDemoStore.saveDb(db);
+                return { message: 'Planilha importada na grade (' + itens.length + ' item(ns))!' };
+            }
+            if (m === 'POST' && subAction === 'aplicar_obra')
+            {
+                let gid = Number(data.grade_id || 0);
+                let oid = Number(data.obra_id || 0);
+                let g = db.producao_grades.find(function(x) { return Number(x.id) === gid; });
+                let o = db.obras.find(function(x) { return Number(x.id) === oid; });
+                if (!g || !o) { throw new Error('Grade ou obra não encontrada.'); }
+                let ord = buildPreOrder(db.producao_grade_itens.filter(function(it) { return Number(it.grade_id) === gid; }));
+                if (data.modo !== 'acrescentar')
+                {
+                    db.producao_lancamentos = (db.producao_lancamentos || []).filter(function(l) { return Number(l.obra_id) !== oid; });
+                    db.producao_nos = db.producao_nos.filter(function(n) { return Number(n.obra_id) !== oid; });
+                }
+                o.grade_id = gid;
+                o.blocos_config = Array.isArray(g.blocos_padrao) ? g.blocos_padrao.slice() : ['BL 1'];
+                let oldToNew = {};
+                ord.forEach(function(it)
+                {
+                    let nid = db.seq.producao_nos++;
+                    oldToNew[Number(it.id)] = nid;
+                    db.producao_nos.push({
+                        id: nid, obra_id: oid, categoria: it.categoria,
+                        parent_id: (it.parent_id && oldToNew[Number(it.parent_id)]) ? oldToNew[Number(it.parent_id)] : null,
+                        codigo: it.codigo || '', codigo_composicao: it.codigo_composicao || '',
+                        nome: it.nome, unidade: it.unidade || '',
+                        status: 'nao_iniciado', progresso: 0,
+                        valor_orcado: it.is_parent ? 0 : Number(it.valor_orcado || 0),
+                        valor_medido_acumulado: 0, valor_medido_mes: 0,
+                        quantidade_total: it.is_parent ? 0 : Number(it.quantidade_total || 0),
+                        qtd_divisao: Math.max(0.0001, Number(it.qtd_divisao || 1)),
+                        qtd_por_apto_real: it.is_parent ? null : Number(it.qtd_por_apto_real || 0),
+                        competencia: '2026-12', ordem: Number(it.ordem || 0), observacoes: it.observacoes || ''
+                    });
+                });
+                AppDemoStore.saveDb(db);
+                return { message: 'Grade "' + g.nome + '" aplicada à obra ' + o.nome + ' (' + ord.length + ' item(ns))!' };
+            }
+            if (m === 'POST')
+            {
+                let blocos = Array.isArray(data.blocos_padrao) ? data.blocos_padrao : String(data.blocos_padrao || 'BL 1').split(',').map(function(s) { return s.trim().toUpperCase(); }).filter(Boolean);
+                let novo = {
+                    id: db.seq.producao_grades++,
+                    nome: String(data.nome || '').trim(),
+                    tipo_empreendimento: String(data.tipo_empreendimento || 'Personalizado').trim(),
+                    descricao: String(data.descricao || '').trim(),
+                    blocos_padrao: blocos.length ? blocos : ['BL 1'],
+                    ativo: 1
+                };
+                db.producao_grades.push(novo);
+                AppDemoStore.saveDb(db);
+                return { message: 'Grade cadastrada com sucesso!', data: novo };
+            }
+            if (m === 'PUT' && id)
+            {
+                let idx = db.producao_grades.findIndex(function(x) { return Number(x.id) === id; });
+                if (idx < 0) { throw new Error('Grade não encontrada.'); }
+                let cur = db.producao_grades[idx];
+                let blocos = data.blocos_padrao !== undefined
+                    ? (Array.isArray(data.blocos_padrao) ? data.blocos_padrao : String(data.blocos_padrao).split(',').map(function(s) { return s.trim().toUpperCase(); }).filter(Boolean))
+                    : cur.blocos_padrao;
+                db.producao_grades[idx] = Object.assign({}, cur, {
+                    nome: String(data.nome || cur.nome).trim(),
+                    tipo_empreendimento: String(data.tipo_empreendimento || cur.tipo_empreendimento).trim(),
+                    descricao: data.descricao !== undefined ? String(data.descricao).trim() : cur.descricao,
+                    blocos_padrao: blocos.length ? blocos : ['BL 1']
+                });
+                AppDemoStore.saveDb(db);
+                return { message: 'Grade atualizada com sucesso!', data: db.producao_grades[idx] };
+            }
+            if (m === 'DELETE' && id)
+            {
+                db.obras.forEach(function(o) { if (Number(o.grade_id) === id) { o.grade_id = null; } });
+                db.producao_grade_itens = db.producao_grade_itens.filter(function(it) { return Number(it.grade_id) !== id; });
+                db.producao_grades = db.producao_grades.filter(function(g) { return Number(g.id) !== id; });
+                AppDemoStore.saveDb(db);
+                return { message: 'Grade removida com sucesso.' };
             }
         }
 

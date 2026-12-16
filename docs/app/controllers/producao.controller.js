@@ -13,6 +13,11 @@ class ProducaoController extends Controller
             new ProducaoLancadaView(this.params);
             return;
         }
+        if (categoria === 'grades')
+        {
+            new ProducaoGradesView(this.params);
+            return;
+        }
         if (categoria !== 'todas' && categoria !== 'habitacao' && categoria !== 'infra')
         {
             window.location.hash = '#/producao/todas';

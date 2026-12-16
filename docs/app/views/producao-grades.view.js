@@ -1,0 +1,955 @@
+/**
+ * ProducaoGradesView — Painel "Cadastro de Grade" (#/producao/grades).
+ *
+ * Permite cadastrar e manter Grades padrão por tipo de empreendimento
+ * (Torre Vertical, Condomínio Horizontal, Loteamento, Comercial, Personalizado),
+ * importar planilhas Excel/CSV para uma Grade, capturar a estrutura de uma obra
+ * existente e aplicar qualquer Grade a uma Obra — alimentando automaticamente
+ * Consolidado, Habitação, Infra, Lançamento de Produção e Produção Lançada.
+ *
+ * Construída 100% via UI.* e LeanAppRenderer (zero HTML cru).
+ */
+class ProducaoGradesView extends View
+{
+    constructor(params = {})
+    {
+        super(params);
+        this.grades = [];
+        this.obras = [];
+        this.gradeSelecionadaId = null;
+        this.gradeDetalhes = null;
+        this.abaAtiva = 'habitacao';
+        this.filtroBuscaItens = '';
+        this.filtroTipoGrade = '';
+        this.importPreview = null;
+
+        this.renderShell();
+        this.carregarInicial();
+    }
+
+    formatQty(val)
+    {
+        let num = Number(val || 0);
+        if (isNaN(num)) { num = 0; }
+        return new Intl.NumberFormat('pt-BR', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        }).format(num);
+    }
+
+    getTiposEmpreendimento()
+    {
+        return [
+            { value: 'Torre Vertical', text: 'Torre Vertical' },
+            { value: 'Condomínio Horizontal', text: 'Condomínio Horizontal (Casas)' },
+            { value: 'Loteamento / Infra', text: 'Loteamento / Infraestrutura' },
+            { value: 'Comercial / Misto', text: 'Comercial / Misto' },
+            { value: 'Galpão / Industrial', text: 'Galpão / Industrial' },
+            { value: 'Personalizado', text: 'Personalizado' }
+        ];
+    }
+
+    /**
+     * Renderiza o esqueleto da janela Cadastro de Grade.
+     */
+    renderShell()
+    {
+        let r = UI.getRenderer();
+        AppApi.setPageTitle('Cadastro de Grade', '#/producao/grades');
+
+        let headerActions =
+            UI.button('btn-grade-capturar-obra', UI.icon('bi-building-add', 'me-1') + 'Capturar de Obra', 'btn-outline-primary btn-sm', {
+                title: 'Criar uma nova Grade copiando a estrutura de uma obra já cadastrada'
+            }) +
+            UI.button('btn-grade-nova', UI.icon('bi-plus-lg', 'me-1') + 'Nova Grade', 'btn-primary btn-sm', {
+                title: 'Cadastrar nova Grade por tipo de empreendimento'
+            });
+
+        let header = r.pageHeader(
+            'Cadastro de Grade',
+            'Cadastre grades padrão de serviços por tipo de empreendimento e aplique em cada obra para alimentar todas as janelas de Produção.',
+            headerActions
+        );
+
+        let kpiRow = UI.div('row g-3 mb-3', '', { id: 'grades-kpis' });
+
+        let workspace = UI.div(
+            'row g-3 mb-3',
+            UI.div('col-12 col-xl-4', UI.div('', UI.div('text-center text-muted py-5', 'Carregando grades...'), { id: 'grades-lista-container' })) +
+            UI.div('col-12 col-xl-8', UI.div('', UI.div('text-center text-muted py-5', 'Selecione uma grade à esquerda.'), { id: 'grades-detalhe-container' }))
+        );
+
+        // Modal 1: Criar / Editar Grade
+        let modalGradeBody =
+            UI.hidden('grade-id', '') +
+            UI.input('text', 'grade-nome', true, 'Nome da Grade (ex.: Torre 19 Pavimentos — Alvenaria)', '') +
+            UI.div(
+                'row g-2',
+                UI.col(6, r.nativeSelect('grade-tipo', 'Tipo de Empreendimento', this.getTiposEmpreendimento(), true)) +
+                UI.col(6, UI.input('text', 'grade-blocos', false, 'Blocos Padrão (separados por vírgula)', 'BL 1'))
+            ) +
+            UI.textarea('Descrição / Especificidade do Empreendimento', 'grade-descricao', 3, '');
+
+        let modalGradeFooter =
+            UI.button('btn-grade-cancel', 'Cancelar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' }) +
+            UI.button('btn-grade-salvar', 'Salvar Grade', 'btn-primary');
+
+        let modalGrade = UI.modal('modal-grade-form', 'Cadastro de Grade', modalGradeBody, modalGradeFooter, 'modal-lg');
+
+        // Modal 2: Criar / Editar Item da Grade
+        let modalItemBody =
+            UI.hidden('gitem-id', '') +
+            UI.hidden('gitem-grade-id', '') +
+            UI.hidden('gitem-parent-id', '') +
+            UI.div('alert alert-light border py-2 px-3 mb-3 small', '', { id: 'gitem-contexto' }) +
+            UI.div(
+                'row g-2',
+                UI.col(4, r.nativeSelect('gitem-categoria', 'Aba', [
+                    { value: 'habitacao', text: 'Habitação' },
+                    { value: 'infra', text: 'Infra' }
+                ], true)) +
+                UI.col(4, UI.input('text', 'gitem-codigo', false, 'Item / Código WBS (ex.: 01.01.01)', '')) +
+                UI.col(4, UI.input('text', 'gitem-comp', false, 'Comp. (ex.: C.241)', ''))
+            ) +
+            UI.div(
+                'row g-2',
+                UI.col(8, UI.input('text', 'gitem-nome', true, 'Descrição da Tarefa / Grupo', '')) +
+                UI.col(2, UI.input('text', 'gitem-unidade', false, 'Und.', '', false, '', 20)) +
+                UI.col(2, UI.input('number', 'gitem-ordem', false, 'Ordem', '0', false, '', null, 0, 9999, 1))
+            ) +
+            UI.div(
+                'row g-2',
+                UI.col(3, UI.input('number', 'gitem-qtd-total', false, 'Quant. Total', '0', false, '', null, 0, 99999999, 0.01)) +
+                UI.col(3, UI.input('number', 'gitem-divisao', false, 'Qtde Divisão', '1', false, '', null, 0.01, 999999, 0.01)) +
+                UI.col(3, UI.input('number', 'gitem-real', false, 'Qtd/Apto Real', '0', false, '', null, 0, 99999999, 0.01)) +
+                UI.col(3, UI.input('number', 'gitem-orcado', false, 'Orçado (R$)', '0', false, '', null, 0, 999999999, 0.01))
+            ) +
+            UI.textarea('Observações', 'gitem-obs', 2, '');
+
+        let modalItemFooter =
+            UI.button('btn-gitem-cancel', 'Cancelar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' }) +
+            UI.button('btn-gitem-salvar', 'Salvar Item', 'btn-primary');
+
+        let modalItem = UI.modal('modal-grade-item', 'Item da Grade', modalItemBody, modalItemFooter, 'modal-lg');
+
+        // Modal 3: Aplicar Grade em uma Obra
+        let modalAplicarBody =
+            UI.hidden('aplicar-grade-id', '') +
+            UI.div('alert alert-info py-2 px-3 small mb-3',
+                UI.icon('bi-diagram-3', 'me-1') +
+                'Ao aplicar a grade em uma obra, toda a estrutura de Habitação, Infra, quantidades, orçamentos e blocos padrão será carregada nas janelas ' +
+                UI.strong('Consolidado, Habitação, Infra, Lançamento de Produção e Produção Lançada') + '.'
+            ) +
+            UI.div('mb-2 small', UI.strong('Grade selecionada: ') + UI.span('text-primary fw-semibold', '—', { id: 'aplicar-grade-nome' })) +
+            r.nativeSelect('aplicar-obra-id', 'Selecione a Obra destino', [{ value: '', text: 'Selecione...' }], true) +
+            r.nativeSelect('aplicar-modo', 'Modo de Aplicação', [
+                { value: 'substituir', text: 'Substituir estrutura atual da obra (recomendado para início/troca de grade)' },
+                { value: 'acrescentar', text: 'Acrescentar itens da grade mantendo a estrutura atual' }
+            ], true);
+
+        let modalAplicarFooter =
+            UI.button('btn-aplicar-cancel', 'Cancelar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' }) +
+            UI.button('btn-aplicar-confirmar', UI.icon('bi-check2-circle', 'me-1') + 'Aplicar Grade na Obra', 'btn-primary');
+
+        let modalAplicar = UI.modal('modal-grade-aplicar', 'Aplicar Grade em Obra', modalAplicarBody, modalAplicarFooter);
+
+        // Modal 4: Capturar Grade a partir de uma Obra existente
+        let modalCapturarBody =
+            UI.p('Copie toda a estrutura de Habitação, Infra, quantidades e blocos de uma obra existente para criar um novo modelo de Grade reutilizável.', 'small text-muted mb-3') +
+            r.nativeSelect('capturar-obra-id', 'Obra de origem', [{ value: '', text: 'Selecione...' }], true) +
+            UI.input('text', 'capturar-nome', true, 'Nome da Nova Grade', '') +
+            r.nativeSelect('capturar-tipo', 'Tipo de Empreendimento', this.getTiposEmpreendimento(), true) +
+            UI.textarea('Descrição', 'capturar-desc', 2, '');
+
+        let modalCapturarFooter =
+            UI.button('btn-capturar-cancel', 'Cancelar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' }) +
+            UI.button('btn-capturar-confirmar', UI.icon('bi-building-add', 'me-1') + 'Criar Grade a partir da Obra', 'btn-primary');
+
+        let modalCapturar = UI.modal('modal-grade-capturar', 'Capturar Grade de uma Obra', modalCapturarBody, modalCapturarFooter);
+
+        // Modal 5: Importar Planilha Excel/CSV para dentro da Grade
+        let modalImportBody =
+            UI.hidden('gimport-grade-id', '') +
+            UI.div('alert alert-light border d-flex align-items-center justify-content-between flex-wrap gap-2 py-2 px-3 mb-3 small',
+                UI.span('', 'Grade destino: ' + UI.element('strong', { id: 'gimport-grade-nome' }, '—')) +
+                UI.button('btn-gimport-modelo', UI.icon('bi-file-earmark-spreadsheet', 'me-1') + 'Baixar Modelo (.xlsx)', 'btn-outline-primary btn-sm')
+            ) +
+            UI.div(
+                'row g-2 mb-2',
+                UI.col(6, UI.fileUpload('gimport-arquivo', 'Planilha Excel (.xlsx / .xls) ou CSV', false, '.xlsx,.xls,.csv')) +
+                UI.col(3, r.nativeSelect('gimport-modo', 'Modo', [
+                    { value: 'substituir', text: 'Substituir abas do arquivo' },
+                    { value: 'acrescentar', text: 'Acrescentar à grade' }
+                ], false)) +
+                UI.col(3, r.nativeSelect('gimport-cat-padrao', 'Aba padrão', [
+                    { value: 'habitacao', text: 'Habitação' },
+                    { value: 'infra', text: 'Infra' }
+                ], false))
+            ) +
+            UI.div('', '', { id: 'gimport-preview-box' });
+
+        let modalImportFooter =
+            UI.button('btn-gimport-cancel', 'Cancelar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' }) +
+            UI.button('btn-gimport-confirmar', UI.icon('bi-check2-circle', 'me-1') + 'Importar na Grade', 'btn-primary', { disabled: 'disabled' });
+
+        let modalImport = UI.modal('modal-grade-importar', 'Importar Planilha para Grade', modalImportBody, modalImportFooter, 'modal-xl');
+
+        jQuery('.conteudo-interno').html(
+            header + kpiRow + workspace + modalGrade + modalItem + modalAplicar + modalCapturar + modalImport
+        );
+        this.bindEvents();
+    }
+
+    /**
+     * Registra manipuladores de eventos com namespace .producaoGradesView.
+     */
+    bindEvents()
+    {
+        let self = this;
+        jQuery(document).off('.producaoGradesView');
+
+        // Selecionar grade na lista à esquerda
+        jQuery(document).on('click.producaoGradesView', '.grade-list-card', function(e)
+        {
+            if (jQuery(e.target).closest('button').length) { return; }
+            let id = Number(jQuery(this).attr('data-id') || 0);
+            if (id > 0)
+            {
+                self.gradeSelecionadaId = id;
+                self.carregarDetalhesGrade();
+            }
+        });
+
+        jQuery(document).on('change.producaoGradesView', '#grades-filtro-tipo', function()
+        {
+            self.filtroTipoGrade = String(jQuery(this).val() || '');
+            self.renderListaGrades();
+        });
+
+        // Nova Grade / Editar Grade
+        jQuery(document).on('click.producaoGradesView', '#btn-grade-nova, #btn-grade-nova-vazio', function()
+        {
+            self.abrirModalGrade(null);
+        });
+
+        jQuery(document).on('click.producaoGradesView', '.btn-grade-editar', function(e)
+        {
+            e.stopPropagation();
+            let id = Number(jQuery(this).attr('data-id') || 0);
+            let g = self.grades.find(function(x) { return Number(x.id) === id; });
+            if (g) { self.abrirModalGrade(g); }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '#btn-grade-salvar', function()
+        {
+            self.salvarGrade();
+        });
+
+        // Duplicar Grade
+        jQuery(document).on('click.producaoGradesView', '.btn-grade-duplicar', async function(e)
+        {
+            e.stopPropagation();
+            let id = Number(jQuery(this).attr('data-id') || 0);
+            let g = self.grades.find(function(x) { return Number(x.id) === id; });
+            if (!g) { return; }
+            try
+            {
+                let res = await AppApi.post('grades/duplicar', { grade_id: g.id, nome: g.nome + ' (Cópia)' });
+                AppApi.toast((res && res.message) ? res.message : 'Grade duplicada!', 'success');
+                if (res && res.id) { self.gradeSelecionadaId = Number(res.id); }
+                await self.carregarInicial();
+            }
+            catch (err) {}
+        });
+
+        // Excluir Grade
+        jQuery(document).on('click.producaoGradesView', '.btn-grade-excluir', function(e)
+        {
+            e.stopPropagation();
+            let id = Number(jQuery(this).attr('data-id') || 0);
+            let g = self.grades.find(function(x) { return Number(x.id) === id; });
+            if (!g) { return; }
+            AppApi.confirm(
+                'Excluir Grade',
+                'Deseja excluir a grade "' + g.nome + '"? As obras que já receberam essa grade não perderão seus dados.',
+                async function()
+                {
+                    try
+                    {
+                        await AppApi.del('grades/' + g.id);
+                        AppApi.toast('Grade removida com sucesso.', 'success');
+                        if (Number(self.gradeSelecionadaId) === Number(g.id))
+                        {
+                            self.gradeSelecionadaId = null;
+                        }
+                        await self.carregarInicial();
+                    }
+                    catch (err) {}
+                }
+            );
+        });
+
+        // Abas e busca nos itens da grade
+        jQuery(document).on('click.producaoGradesView', '.btn-grade-aba', function()
+        {
+            self.abaAtiva = String(jQuery(this).attr('data-cat') || 'habitacao');
+            self.renderDetalhesGrade();
+        });
+
+        jQuery(document).on('input.producaoGradesView', '#grade-itens-busca', function()
+        {
+            self.filtroBuscaItens = String(jQuery(this).val() || '').trim().toLowerCase();
+            self.renderDetalhesGrade(true);
+        });
+
+        // Adicionar / Editar / Excluir item da Grade
+        jQuery(document).on('click.producaoGradesView', '.btn-grade-add-item', function()
+        {
+            let parentId = Number(jQuery(this).attr('data-parent-id') || 0) || null;
+            let cat = String(jQuery(this).attr('data-cat') || (self.abaAtiva === 'infra' ? 'infra' : 'habitacao'));
+            self.abrirModalItem({ parentId: parentId, categoria: cat });
+        });
+
+        jQuery(document).on('click.producaoGradesView', '.btn-grade-edit-item', function()
+        {
+            let id = Number(jQuery(this).attr('data-id') || 0);
+            let item = (self.gradeDetalhes && self.gradeDetalhes.itens || []).find(function(i) { return Number(i.id) === id; });
+            if (item) { self.abrirModalItem({ item: item }); }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '.btn-grade-del-item', function()
+        {
+            let id = Number(jQuery(this).attr('data-id') || 0);
+            let item = (self.gradeDetalhes && self.gradeDetalhes.itens || []).find(function(i) { return Number(i.id) === id; });
+            if (!item) { return; }
+            AppApi.confirm(
+                'Remover Item da Grade',
+                'Deseja remover "' + item.nome + '"' + (item.is_parent ? ' e todos os seus subitens?' : '?'),
+                async function()
+                {
+                    try
+                    {
+                        await AppApi.del('grades/item/' + item.id);
+                        AppApi.toast('Item removido da grade.', 'success');
+                        await self.carregarInicial();
+                    }
+                    catch (err) {}
+                }
+            );
+        });
+
+        // Sincroniza Qtd/Apto Real automaticamente ao digitar Quant. Total / Divisão
+        jQuery(document).on('input.producaoGradesView', '#gitem-qtd-total, #gitem-divisao', function()
+        {
+            let qtd = Number(jQuery('#gitem-qtd-total').val() || 0);
+            let div = Math.max(0.01, Number(jQuery('#gitem-divisao').val() || 1));
+            jQuery('#gitem-real').val((qtd / div).toFixed(2));
+        });
+
+        jQuery(document).on('click.producaoGradesView', '#btn-gitem-salvar', function()
+        {
+            self.salvarItemGrade();
+        });
+
+        // Aplicar Grade em Obra
+        jQuery(document).on('click.producaoGradesView', '.btn-grade-aplicar-obra', function(e)
+        {
+            e.stopPropagation();
+            let id = Number(jQuery(this).attr('data-id') || self.gradeSelecionadaId || 0);
+            let g = self.grades.find(function(x) { return Number(x.id) === id; });
+            if (!g) { return; }
+            self.abrirModalAplicar(g);
+        });
+
+        jQuery(document).on('click.producaoGradesView', '#btn-aplicar-confirmar', async function()
+        {
+            let gradeId = Number(jQuery('#aplicar-grade-id').val() || 0);
+            let obraId = Number(jQuery('#aplicar-obra-id').val() || 0);
+            let modo = String(jQuery('#aplicar-modo').val() || 'substituir');
+            if (!gradeId || !obraId)
+            {
+                AppApi.toast('Selecione a obra de destino.', 'warning');
+                return;
+            }
+            try
+            {
+                let res = await AppApi.post('grades/aplicar_obra', { grade_id: gradeId, obra_id: obraId, modo: modo });
+                UI.hideModal('modal-grade-aplicar');
+                ProducaoView.ultimaObraId = obraId;
+                AppApi.toast((res && res.message) ? res.message : 'Grade aplicada à obra com sucesso!', 'success');
+                await self.carregarInicial();
+            }
+            catch (err) {}
+        });
+
+        // Capturar Grade de uma Obra existente
+        jQuery(document).on('click.producaoGradesView', '#btn-grade-capturar-obra', function()
+        {
+            self.abrirModalCapturar();
+        });
+
+        jQuery(document).on('change.producaoGradesView', '#capturar-obra-id', function()
+        {
+            let oid = Number(jQuery(this).val() || 0);
+            let obra = self.obras.find(function(o) { return Number(o.id) === oid; });
+            if (obra && !jQuery('#capturar-nome').val().trim())
+            {
+                jQuery('#capturar-nome').val('Grade Padrão — ' + obra.nome);
+            }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '#btn-capturar-confirmar', async function()
+        {
+            let obraId = Number(jQuery('#capturar-obra-id').val() || 0);
+            let nome = String(jQuery('#capturar-nome').val() || '').trim();
+            if (!obraId || !nome)
+            {
+                AppApi.toast('Selecione a obra e informe o nome da nova grade.', 'warning');
+                return;
+            }
+            try
+            {
+                let res = await AppApi.post('grades/capturar_obra', {
+                    obra_id: obraId,
+                    nome: nome,
+                    tipo_empreendimento: String(jQuery('#capturar-tipo').val() || 'Personalizado'),
+                    descricao: String(jQuery('#capturar-desc').val() || '').trim()
+                });
+                UI.hideModal('modal-grade-capturar');
+                AppApi.toast((res && res.message) ? res.message : 'Grade criada a partir da obra!', 'success');
+                if (res && res.id) { self.gradeSelecionadaId = Number(res.id); }
+                await self.carregarInicial();
+            }
+            catch (err) {}
+        });
+
+        // Importar Planilha Excel/CSV para a Grade
+        jQuery(document).on('click.producaoGradesView', '#btn-grade-importar-planilha', function()
+        {
+            if (!self.gradeDetalhes) { return; }
+            self.importPreview = null;
+            jQuery('#gimport-grade-id').val(String(self.gradeDetalhes.id));
+            jQuery('#gimport-grade-nome').text(self.gradeDetalhes.nome);
+            jQuery('#gimport-arquivo').val('');
+            jQuery('#btn-gimport-confirmar').prop('disabled', true);
+            jQuery('#gimport-preview-box').html(
+                UI.div('text-center text-muted small py-3', 'Selecione um arquivo .xlsx, .xls ou .csv para pré-visualizar os itens da grade.')
+            );
+            UI.showModal('modal-grade-importar');
+        });
+
+        jQuery(document).on('click.producaoGradesView', '#btn-gimport-modelo', async function()
+        {
+            await ProducaoImportService.downloadTemplate();
+        });
+
+        jQuery(document).on('change.producaoGradesView', '#gimport-arquivo, #gimport-cat-padrao', async function()
+        {
+            let input = document.getElementById('gimport-arquivo');
+            let file = (input && input.files && input.files.length) ? input.files[0] : null;
+            if (!file) { return; }
+            try
+            {
+                let parsed = await ProducaoImportService.parseFile(file, {
+                    categoriaPadrao: jQuery('#gimport-cat-padrao').val() || 'habitacao'
+                });
+                self.importPreview = parsed;
+                let res = parsed.resumo;
+                jQuery('#gimport-preview-box').html(
+                    UI.div('alert alert-success py-2 px-3 small mb-0',
+                        UI.icon('bi-check-circle-fill', 'me-1') +
+                        UI.strong(parsed.itens.length + ' item(ns) detectado(s)') +
+                        ' (' + res.frentes + ' frente(s) · ' + res.folhas + ' tarefa(s) · Orçado: ' + AppApi.formatMoeda(res.orcado) + '). Pronto para importar nesta Grade.'
+                    )
+                );
+                jQuery('#btn-gimport-confirmar').prop('disabled', false);
+            }
+            catch (err)
+            {
+                self.importPreview = null;
+                jQuery('#btn-gimport-confirmar').prop('disabled', true);
+                jQuery('#gimport-preview-box').html(
+                    UI.div('alert alert-danger py-2 px-3 small mb-0', AppApi.esc(err && err.message ? err.message : 'Erro ao ler planilha.'))
+                );
+            }
+        });
+
+        jQuery(document).on('click.producaoGradesView', '#btn-gimport-confirmar', async function()
+        {
+            if (!self.importPreview || !self.importPreview.itens.length) { return; }
+            let gradeId = Number(jQuery('#gimport-grade-id').val() || 0);
+            try
+            {
+                let res = await AppApi.post('grades/importar', {
+                    grade_id: gradeId,
+                    modo: String(jQuery('#gimport-modo').val() || 'substituir'),
+                    itens: self.importPreview.itens
+                });
+                UI.hideModal('modal-grade-importar');
+                AppApi.toast((res && res.message) ? res.message : 'Planilha importada na grade!', 'success');
+                await self.carregarInicial();
+            }
+            catch (err) {}
+        });
+    }
+
+    async carregarInicial()
+    {
+        let r = UI.getRenderer();
+        try
+        {
+            let [grades, obras] = await Promise.all([
+                AppApi.get('grades'),
+                AppApi.get('obras')
+            ]);
+            this.grades = Array.isArray(grades) ? grades : [];
+            this.obras = Array.isArray(obras) ? obras : [];
+
+            if (!this.gradeSelecionadaId || !this.grades.some(function(g) { return Number(g.id) === Number(this.gradeSelecionadaId); }.bind(this)))
+            {
+                this.gradeSelecionadaId = this.grades.length ? Number(this.grades[0].id) : null;
+            }
+
+            this.renderKpis();
+            this.renderListaGrades();
+            await this.carregarDetalhesGrade();
+        }
+        catch (err)
+        {
+            jQuery('#grades-lista-container').html(r.emptyState('bi-exclamation-triangle', 'Falha ao carregar grades'));
+        }
+    }
+
+    async carregarDetalhesGrade()
+    {
+        let r = UI.getRenderer();
+        if (!this.gradeSelecionadaId)
+        {
+            this.gradeDetalhes = null;
+            jQuery('#grades-detalhe-container').html(
+                r.card(UI.icon('bi-table', 'me-1') + 'Estrutura da Grade', r.emptyState('bi-layers', 'Crie ou selecione uma grade para visualizar e editar os serviços.'))
+            );
+            return;
+        }
+        try
+        {
+            this.gradeDetalhes = await AppApi.get('grades/' + this.gradeSelecionadaId);
+            this.renderListaGrades();
+            this.renderKpis();
+            this.renderDetalhesGrade();
+        }
+        catch (err)
+        {
+            jQuery('#grades-detalhe-container').html(r.emptyState('bi-exclamation-triangle', 'Falha ao carregar itens da grade'));
+        }
+    }
+
+    renderKpis()
+    {
+        let r = UI.getRenderer();
+        let tiposSet = {};
+        let obrasVincTotal = 0;
+        this.grades.forEach(function(g)
+        {
+            if (g.tipo_empreendimento) { tiposSet[g.tipo_empreendimento] = true; }
+            obrasVincTotal += Array.isArray(g.obras_vinculadas) ? g.obras_vinculadas.length : 0;
+        });
+
+        let gAtual = this.grades.find(function(g) { return Number(g.id) === Number(this.gradeSelecionadaId); }.bind(this)) || null;
+
+        let html =
+            UI.div('col-6 col-xl-3', r.kpiCard({
+                label: 'Grades Cadastradas',
+                value: String(this.grades.length),
+                icon: 'bi-table',
+                tone: 'navy',
+                subtitle: 'Modelos reutilizáveis de serviços'
+            })) +
+            UI.div('col-6 col-xl-3', r.kpiCard({
+                label: 'Tipos de Empreendimento',
+                value: String(Object.keys(tiposSet).length),
+                icon: 'bi-buildings',
+                tone: 'info',
+                subtitle: 'Vertical, Horizontal, Loteamento...'
+            })) +
+            UI.div('col-6 col-xl-3', r.kpiCard({
+                label: 'Obras Vinculadas',
+                value: obrasVincTotal + ' / ' + this.obras.length,
+                icon: 'bi-link-45deg',
+                tone: 'primary',
+                subtitle: 'Obras utilizando grades cadastradas'
+            })) +
+            UI.div('col-6 col-xl-3', r.kpiCard({
+                label: 'Grade Selecionada',
+                value: gAtual ? (String(gAtual.total_folhas || 0) + ' tarefas') : '—',
+                icon: 'bi-list-check',
+                tone: 'warning',
+                subtitle: gAtual ? ('Hab: ' + (gAtual.total_hab || 0) + ' · Infra: ' + (gAtual.total_inf || 0) + ' · ' + AppApi.formatMoeda(gAtual.orcado_total || 0)) : 'Selecione uma grade'
+            }));
+
+        jQuery('#grades-kpis').html(html);
+    }
+
+    renderListaGrades()
+    {
+        let r = UI.getRenderer();
+        let self = this;
+
+        let tiposOpts = [{ value: '', text: 'Todos os tipos', selected: this.filtroTipoGrade === '' }];
+        this.getTiposEmpreendimento().forEach(function(t)
+        {
+            tiposOpts.push({ value: t.value, text: t.text, selected: self.filtroTipoGrade === t.value });
+        });
+
+        let filtradas = this.grades.filter(function(g)
+        {
+            return !self.filtroTipoGrade || g.tipo_empreendimento === self.filtroTipoGrade;
+        });
+
+        let cardsHtml = !filtradas.length
+            ? r.emptyState('bi-table', 'Nenhuma grade encontrada', '', UI.button('btn-grade-nova-vazio', '+ Nova Grade', 'btn-primary btn-sm'))
+            : filtradas.map(function(g)
+            {
+                let ativa = Number(self.gradeSelecionadaId) === Number(g.id);
+                let blocosBadges = (g.blocos_padrao || ['BL 1']).map(function(b)
+                {
+                    return UI.span('badge bg-light text-dark border', AppApi.esc(b));
+                }).join(' ');
+                let qtdObras = Array.isArray(g.obras_vinculadas) ? g.obras_vinculadas.length : 0;
+
+                let actions = UI.div('d-flex align-items-center justify-content-between gap-1 mt-2 pt-2 border-top',
+                    UI.button('', UI.icon('bi-send-check', 'me-1') + 'Aplicar em Obra', 'btn-outline-success btn-sm btn-grade-aplicar-obra', { 'data-id': String(g.id) }) +
+                    UI.div('d-flex align-items-center gap-1',
+                        UI.button('', UI.icon('bi-copy'), 'btn-outline-secondary btn-sm btn-grade-duplicar', { 'data-id': String(g.id), title: 'Duplicar grade' }) +
+                        UI.button('', UI.icon('bi-pencil'), 'btn-outline-secondary btn-sm btn-grade-editar', { 'data-id': String(g.id), title: 'Editar grade' }) +
+                        UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-grade-excluir', { 'data-id': String(g.id), title: 'Excluir grade' })
+                    )
+                );
+
+                return UI.div(
+                    'producao-frente-row grade-list-card mb-2' + (ativa ? ' is-active' : ''),
+                    UI.div('d-flex align-items-start justify-content-between gap-2 mb-1',
+                        UI.strong(AppApi.esc(g.nome), 'small text-dark') +
+                        r.statusBadge(AppApi.esc(g.tipo_empreendimento), 'info', 'producao-count-pill')
+                    ) +
+                    (g.descricao ? UI.small(AppApi.esc(g.descricao), 'text-muted d-block mb-1') : '') +
+                    UI.div('d-flex align-items-center flex-wrap gap-1 small text-muted mb-1',
+                        r.statusBadge((g.total_folhas || 0) + ' tarefas', 'secondary', 'producao-count-pill') +
+                        r.statusBadge(qtdObras + ' obra(s)', qtdObras > 0 ? 'primary' : 'secondary', 'producao-count-pill') +
+                        blocosBadges
+                    ) +
+                    actions,
+                    { 'data-id': String(g.id) }
+                );
+            }).join('');
+
+        let filtroSelect = r.nativeSelect('grades-filtro-tipo', '', tiposOpts, false, 'form-select-sm mb-2');
+        jQuery('#grades-lista-container').html(
+            r.card(
+                UI.icon('bi-collection', 'me-1') + 'Grades por Tipo (' + filtradas.length + ')',
+                filtroSelect + cardsHtml,
+                '',
+                'h-100'
+            )
+        );
+    }
+
+    renderDetalhesGrade(apenasTabela = false)
+    {
+        let r = UI.getRenderer();
+        let g = this.gradeDetalhes;
+        if (!g) { return; }
+
+        let self = this;
+        let todos = Array.isArray(g.itens) ? g.itens : [];
+        let escopo = todos.filter(function(it)
+        {
+            return self.abaAtiva === 'todas' || it.categoria === self.abaAtiva;
+        });
+
+        let byId = {};
+        escopo.forEach(function(it) { byId[String(it.id)] = it; });
+
+        let folhaOk = {};
+        escopo.forEach(function(it)
+        {
+            if (it.is_parent) { return; }
+            if (self.filtroBuscaItens)
+            {
+                let hay = ((it.codigo || '') + ' ' + (it.codigo_composicao || '') + ' ' + (it.nome || '')).toLowerCase();
+                if (hay.indexOf(self.filtroBuscaItens) === -1) { return; }
+            }
+            folhaOk[String(it.id)] = true;
+        });
+
+        let grpOk = {};
+        Object.keys(folhaOk).forEach(function(id)
+        {
+            let cur = byId[id];
+            let guard = 0;
+            while (cur && cur.parent_id && guard < 20)
+            {
+                grpOk[String(cur.parent_id)] = true;
+                cur = byId[String(cur.parent_id)];
+                guard++;
+            }
+        });
+
+        let visiveis = escopo.filter(function(it)
+        {
+            if (it.is_parent) { return self.filtroBuscaItens ? !!grpOk[String(it.id)] : true; }
+            return !!folhaOk[String(it.id)];
+        });
+
+        let rowsHtml = !visiveis.length
+            ? UI.tr(UI.td(UI.div('text-center text-muted py-4', 'Nenhum item cadastrado nesta aba. Clique em "+ Novo Item" ou "Importar Excel/CSV".'), '', { colspan: '10' }))
+            : visiveis.map(function(it)
+            {
+                let actions = r.tableActions(
+                    UI.button('', UI.icon('bi-plus-lg'), 'btn-outline-primary btn-sm btn-grade-add-item', { 'data-parent-id': String(it.id), 'data-cat': it.categoria, title: 'Adicionar subitem' }) +
+                    UI.button('', UI.icon('bi-pencil'), 'btn-outline-secondary btn-sm btn-grade-edit-item', { 'data-id': String(it.id), title: 'Editar item' }) +
+                    UI.button('', UI.icon('bi-trash'), 'btn-outline-danger btn-sm btn-grade-del-item', { 'data-id': String(it.id), title: 'Excluir item' })
+                );
+
+                if (it.is_parent)
+                {
+                    let grpCls = it.nivel === 0 ? 'lanc-sheet-group-0' : 'lanc-sheet-group-1';
+                    return UI.tr(
+                        UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item fw-bold') +
+                        UI.td('', 'lanc-col-comp') +
+                        UI.td(AppApi.esc(it.nome || ''), 'fw-bold text-uppercase', { colspan: '7' }) +
+                        UI.td(actions, 'text-end'),
+                        grpCls
+                    );
+                }
+
+                return UI.tr(
+                    UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item') +
+                    UI.td(AppApi.esc(it.codigo_composicao || ''), 'lanc-col-comp text-center') +
+                    UI.td(AppApi.esc(it.nome || ''), 'lanc-col-desc') +
+                    UI.td(AppApi.esc(it.unidade || ''), 'lanc-col-und text-center') +
+                    UI.td(self.formatQty(it.quantidade_total), 'text-end producao-tabular') +
+                    UI.td(self.formatQty(it.qtd_por_apto_prev), 'text-end producao-tabular text-muted') +
+                    UI.td(self.formatQty(it.qtd_por_apto_real), 'text-end producao-tabular fw-semibold') +
+                    UI.td(self.formatQty(it.qtd_divisao), 'text-end producao-tabular') +
+                    UI.td(AppApi.formatMoeda(it.valor_orcado), 'text-end producao-tabular fw-semibold') +
+                    UI.td(actions, 'text-end'),
+                    'lanc-sheet-task-row'
+                );
+            }).join('');
+
+        if (apenasTabela && jQuery('#grade-itens-tbody').length)
+        {
+            jQuery('#grade-itens-tbody').html(rowsHtml);
+            return;
+        }
+
+        let obrasBadges = (g.obras_vinculadas && g.obras_vinculadas.length)
+            ? UI.div('d-flex align-items-center flex-wrap gap-1 mb-2 small',
+                UI.span('text-muted fw-semibold me-1', 'Obras vinculadas:') +
+                g.obras_vinculadas.map(function(o)
+                {
+                    return r.statusBadge((o.base_codigo ? '[' + o.base_codigo + '] ' : '') + o.nome, 'primary', 'producao-count-pill');
+                }).join(' ')
+            )
+            : UI.small('Nenhuma obra vinculada ainda — clique em "Aplicar em Obra" para alimentar os painéis de uma obra.', 'text-muted d-block mb-2');
+
+        let abas = UI.div(
+            'producao-scope-segmented',
+            UI.element('button', { type: 'button', class: 'producao-scope-btn btn-grade-aba' + (this.abaAtiva === 'habitacao' ? ' is-active' : ''), 'data-cat': 'habitacao' }, 'Habitação') +
+            UI.element('button', { type: 'button', class: 'producao-scope-btn btn-grade-aba' + (this.abaAtiva === 'infra' ? ' is-active' : ''), 'data-cat': 'infra' }, 'Infra') +
+            UI.element('button', { type: 'button', class: 'producao-scope-btn btn-grade-aba' + (this.abaAtiva === 'todas' ? ' is-active' : ''), 'data-cat': 'todas' }, 'Todas')
+        );
+
+        let searchBar = UI.div(
+            'input-group input-group-sm',
+            UI.span('input-group-text bg-white border-end-0 text-muted', UI.icon('bi-search')) +
+            UI.element('input', {
+                type: 'text',
+                id: 'grade-itens-busca',
+                class: 'form-control border-start-0',
+                placeholder: 'Buscar item...',
+                value: this.filtroBuscaItens
+            }),
+            { style: 'max-width: 185px;' }
+        );
+
+        let toolbar = UI.div('d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2',
+            UI.div('d-flex align-items-center flex-wrap gap-2', abas + searchBar) +
+            UI.div('d-flex align-items-center gap-2',
+                UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Novo Item / Grupo', 'btn-outline-primary btn-sm btn-grade-add-item', {
+                    'data-parent-id': '',
+                    'data-cat': this.abaAtiva === 'infra' ? 'infra' : 'habitacao'
+                })
+            )
+        );
+
+        let headerActions =
+            UI.button('btn-grade-importar-planilha', UI.icon('bi-file-earmark-arrow-up', 'me-1') + 'Importar Excel', 'btn-outline-secondary btn-sm') +
+            UI.button('', UI.icon('bi-send-check', 'me-1') + 'Aplicar em Obra', 'btn-primary btn-sm btn-grade-aplicar-obra', { 'data-id': String(g.id) });
+
+        let tableHtml = UI.div(
+            'lanc-sheet-scroll',
+            UI.table(
+                UI.thead(
+                    UI.tr(
+                        UI.th('ITEM', 'text-center', { rowspan: '2' }) +
+                        UI.th('COMP.', 'text-center', { rowspan: '2' }) +
+                        UI.th('DESCRIÇÃO DA TAREFA', 'text-start', { rowspan: '2' }) +
+                        UI.th('UND.', 'text-center', { rowspan: '2' }) +
+                        UI.th('QUANT. TOTAL', 'text-end', { rowspan: '2' }) +
+                        UI.th('QUANT. POR APTO', 'text-center', { colspan: '2' }) +
+                        UI.th('QTDE DIVISÃO', 'text-end', { rowspan: '2' }) +
+                        UI.th('ORÇADO (R$)', 'text-end', { rowspan: '2' }) +
+                        UI.th('AÇÕES', 'text-end', { rowspan: '2' })
+                    ) +
+                    UI.tr(
+                        UI.th('PREV.', 'text-end') +
+                        UI.th('REAL', 'text-end')
+                    )
+                ) +
+                UI.tbody(rowsHtml, '', { id: 'grade-itens-tbody' }),
+                'table table-bordered table-sm align-middle lanc-sheet-table grade-sheet-table mb-0'
+            )
+        );
+
+        jQuery('#grades-detalhe-container').html(
+            r.card(
+                UI.icon('bi-table', 'me-1') + AppApi.esc(g.nome) + ' ' + r.statusBadge(AppApi.esc(g.tipo_empreendimento), 'info', 'producao-count-pill ms-1'),
+                obrasBadges + toolbar + tableHtml,
+                '',
+                'h-100',
+                headerActions
+            )
+        );
+    }
+
+    abrirModalGrade(grade = null)
+    {
+        jQuery('#modal-grade-formLabel').text(grade ? 'Editar Grade' : 'Nova Grade de Empreendimento');
+        jQuery('#grade-id').val(grade ? String(grade.id) : '');
+        jQuery('#grade-nome').val(grade ? grade.nome : '');
+        jQuery('#grade-tipo').val(grade ? grade.tipo_empreendimento : 'Torre Vertical');
+        jQuery('#grade-blocos').val(grade && Array.isArray(grade.blocos_padrao) ? grade.blocos_padrao.join(', ') : 'BL 1');
+        jQuery('#grade-descricao').val(grade ? (grade.descricao || '') : '');
+        UI.showModal('modal-grade-form');
+    }
+
+    async salvarGrade()
+    {
+        let id = jQuery('#grade-id').val();
+        let payload = {
+            nome: String(jQuery('#grade-nome').val() || '').trim(),
+            tipo_empreendimento: String(jQuery('#grade-tipo').val() || 'Personalizado'),
+            blocos_padrao: String(jQuery('#grade-blocos').val() || 'BL 1').split(',').map(function(s) { return s.trim().toUpperCase(); }).filter(Boolean),
+            descricao: String(jQuery('#grade-descricao').val() || '').trim()
+        };
+        if (!payload.nome)
+        {
+            AppApi.toast('Informe o nome da grade.', 'warning');
+            return;
+        }
+        try
+        {
+            let res = id ? await AppApi.put('grades/' + id, payload) : await AppApi.post('grades', payload);
+            UI.hideModal('modal-grade-form');
+            AppApi.toast((res && res.message) ? res.message : 'Grade salva!', 'success');
+            if (res && res.data && res.data.id) { this.gradeSelecionadaId = Number(res.data.id); }
+            await this.carregarInicial();
+        }
+        catch (err) {}
+    }
+
+    abrirModalItem(opts = {})
+    {
+        if (!this.gradeDetalhes) { return; }
+        let item = opts.item || null;
+        let parentId = item ? (item.parent_id || '') : (opts.parentId || '');
+        let parentObj = parentId ? (this.gradeDetalhes.itens || []).find(function(i) { return Number(i.id) === Number(parentId); }) : null;
+        let cat = item ? item.categoria : (opts.categoria || 'habitacao');
+
+        jQuery('#modal-grade-itemLabel').text(item ? 'Editar Item da Grade' : 'Novo Item na Grade');
+        jQuery('#gitem-id').val(item ? String(item.id) : '');
+        jQuery('#gitem-grade-id').val(String(this.gradeDetalhes.id));
+        jQuery('#gitem-parent-id').val(parentId ? String(parentId) : '');
+        jQuery('#gitem-categoria').val(cat).prop('disabled', !!parentObj || !!item);
+        jQuery('#gitem-codigo').val(item ? (item.codigo || '') : '');
+        jQuery('#gitem-comp').val(item ? (item.codigo_composicao || '') : '');
+        jQuery('#gitem-nome').val(item ? (item.nome || '') : '');
+        jQuery('#gitem-unidade').val(item ? (item.unidade || '') : '');
+        jQuery('#gitem-ordem').val(item ? String(item.ordem || 0) : '0');
+        jQuery('#gitem-qtd-total').val(item ? Number(item.quantidade_total || 0).toFixed(2) : '0');
+        jQuery('#gitem-divisao').val(item ? Number(item.qtd_divisao || 1).toFixed(2) : '1.00');
+        jQuery('#gitem-real').val(item ? Number(item.qtd_por_apto_real || 0).toFixed(2) : '0');
+        jQuery('#gitem-orcado').val(item ? Number(item.valor_orcado || 0).toFixed(2) : '0');
+        jQuery('#gitem-obs').val(item ? (item.observacoes || '') : '');
+
+        jQuery('#gitem-contexto').text(
+            'Grade: ' + this.gradeDetalhes.nome + (parentObj ? ' · Subitem de: ' + parentObj.nome : ' · Item / Grupo Raiz')
+        );
+        UI.showModal('modal-grade-item');
+    }
+
+    async salvarItemGrade()
+    {
+        let id = jQuery('#gitem-id').val();
+        let payload = {
+            grade_id: Number(jQuery('#gitem-grade-id').val() || this.gradeSelecionadaId),
+            parent_id: jQuery('#gitem-parent-id').val() ? Number(jQuery('#gitem-parent-id').val()) : null,
+            categoria: String(jQuery('#gitem-categoria').val() || 'habitacao'),
+            codigo: String(jQuery('#gitem-codigo').val() || '').trim(),
+            codigo_composicao: String(jQuery('#gitem-comp').val() || '').trim(),
+            nome: String(jQuery('#gitem-nome').val() || '').trim(),
+            unidade: String(jQuery('#gitem-unidade').val() || '').trim().toUpperCase(),
+            ordem: Number(jQuery('#gitem-ordem').val() || 0),
+            quantidade_total: Number(jQuery('#gitem-qtd-total').val() || 0),
+            qtd_divisao: Math.max(0.01, Number(jQuery('#gitem-divisao').val() || 1)),
+            qtd_por_apto_real: Number(jQuery('#gitem-real').val() || 0),
+            valor_orcado: AppApi.parseMoney(jQuery('#gitem-orcado').val()),
+            observacoes: String(jQuery('#gitem-obs').val() || '').trim()
+        };
+        if (!payload.nome)
+        {
+            AppApi.toast('Informe a descrição do item.', 'warning');
+            return;
+        }
+        try
+        {
+            let res = id ? await AppApi.put('grades/item/' + id, payload) : await AppApi.post('grades/item', payload);
+            UI.hideModal('modal-grade-item');
+            AppApi.toast((res && res.message) ? res.message : 'Item salvo!', 'success');
+            await this.carregarInicial();
+        }
+        catch (err) {}
+    }
+
+    abrirModalAplicar(grade)
+    {
+        let opts = [UI.element('option', { value: '' }, 'Selecione a obra...')];
+        this.obras.forEach(function(o)
+        {
+            let label = (o.base_codigo ? '[' + o.base_codigo + '] ' : '') + o.nome;
+            opts.push(UI.element('option', { value: String(o.id) }, AppApi.esc(label)));
+        });
+        jQuery('#aplicar-grade-id').val(String(grade.id));
+        jQuery('#aplicar-grade-nome').text(grade.nome + ' (' + grade.tipo_empreendimento + ')');
+        jQuery('#aplicar-obra-id').html(opts.join(''));
+        jQuery('#aplicar-modo').val('substituir');
+        UI.showModal('modal-grade-aplicar');
+    }
+
+    abrirModalCapturar()
+    {
+        let opts = [UI.element('option', { value: '' }, 'Selecione a obra de origem...')];
+        this.obras.forEach(function(o)
+        {
+            let label = (o.base_codigo ? '[' + o.base_codigo + '] ' : '') + o.nome;
+            opts.push(UI.element('option', { value: String(o.id) }, AppApi.esc(label)));
+        });
+        jQuery('#capturar-obra-id').html(opts.join(''));
+        jQuery('#capturar-nome').val('');
+        jQuery('#capturar-tipo').val('Torre Vertical');
+        jQuery('#capturar-desc').val('');
+        UI.showModal('modal-grade-capturar');
+    }
+}
