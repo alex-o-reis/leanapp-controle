@@ -1,16 +1,20 @@
 /**
- * ProducaoView — Tela de Produção do módulo LeanApp Controle.
- * Ao abrir, exibe o painel fixo no canto direito com duas árvores interativas
- * independentes (Habitação e Infra) vinculadas à obra selecionada, e na área
- * principal à esquerda os detalhes, progresso e subitens do nó selecionado.
+ * ProducaoView — Telas independentes de Produção (Habitação e Infra) do módulo LeanApp Controle.
+ * Acessadas pelo submenu retrátil "Produção" na sidebar esquerda:
+ *   - #/producao/habitacao -> Janela exclusiva da árvore de Habitação
+ *   - #/producao/infra     -> Janela exclusiva da árvore de Infra
  *
  * Construída 100% via UI.* e LeanAppRenderer (zero HTML cru).
  */
 class ProducaoView extends View
 {
+    static ultimaObraId = null;
+
     constructor(params = {})
     {
         super(params);
+        let cat = String((params && params.categoria) || 'habitacao').toLowerCase();
+        this.categoria = cat === 'infra' ? 'infra' : 'habitacao';
         this.obras = [];
         this.obraIdSelecionada = null;
         this.nos = [];
@@ -18,22 +22,48 @@ class ProducaoView extends View
         this.panelAberto = true;
         this.termoBusca = '';
         this.expandedNodes = {};
-        this.expandedSections = {
-            habitacao: true,
-            infra: true
-        };
 
         this.renderShell();
         this.carregarInicial();
     }
 
     /**
-     * Renderiza o esqueleto da página (header, KPIs, área principal + painel direito e modal CRUD).
+     * Retorna os metadados visuais (título, ícone, tom e hash) da janela ativa (Habitação ou Infra).
+     */
+    getCategoriaMeta()
+    {
+        if (this.categoria === 'infra')
+        {
+            return {
+                key: 'infra',
+                titulo: 'Infra',
+                tituloPagina: 'Produção — Infra',
+                icone: 'bi-signpost-split-fill',
+                tone: 'info',
+                hash: '#/producao/infra',
+                ajuda: 'Acompanhe e gerencie a árvore de Infraestrutura da obra selecionada.'
+            };
+        }
+
+        return {
+            key: 'habitacao',
+            titulo: 'Habitação',
+            tituloPagina: 'Produção — Habitação',
+            icone: 'bi-house-door-fill',
+            tone: 'navy',
+            hash: '#/producao/habitacao',
+            ajuda: 'Acompanhe e gerencie a árvore de Habitação da obra selecionada.'
+        };
+    }
+
+    /**
+     * Renderiza o esqueleto da janela ativa (header, KPIs, área principal + árvore no painel direito e modal CRUD).
      */
     renderShell()
     {
         let r = UI.getRenderer();
-        AppApi.setPageTitle('Produção', '#/producao');
+        let meta = this.getCategoriaMeta();
+        AppApi.setPageTitle(meta.tituloPagina, meta.hash);
 
         let headerActions =
             UI.div('d-flex align-items-center gap-2',
@@ -42,27 +72,22 @@ class ProducaoView extends View
             ) +
             UI.button(
                 'btn-toggle-arvore-direita',
-                UI.icon('bi-layout-sidebar-inset-reverse', 'me-1') + UI.span('', 'Ocultar Árvores', { id: 'label-toggle-arvore' }),
+                UI.icon('bi-layout-sidebar-inset-reverse', 'me-1') + UI.span('', 'Ocultar Árvore', { id: 'label-toggle-arvore' }),
                 'btn-outline-primary btn-sm',
-                { title: 'Recolher ou expandir o painel de árvores no canto direito' }
+                { title: 'Recolher ou expandir o painel da árvore à direita' }
             );
 
-        let header = r.pageHeader(
-            'Produção',
-            'Acompanhe e gerencie as árvores de Habitação e Infra no painel à direita.',
-            headerActions
-        );
-
+        let header = r.pageHeader(meta.tituloPagina, meta.ajuda, headerActions);
         let kpiRow = UI.div('row g-3 mb-3', '', { id: 'producao-kpis' });
 
         // Área principal à esquerda (detalhes do item selecionado)
         let mainPane = UI.div(
             'producao-main-pane',
-            UI.div('', UI.div('text-center text-muted py-5', 'Carregando dados de Produção...'), { id: 'producao-detail-container' }),
+            UI.div('', UI.div('text-center text-muted py-5', 'Carregando dados de ' + meta.titulo + '...'), { id: 'producao-detail-container' }),
             { id: 'producao-main-pane' }
         );
 
-        // Painel lateral direito com as árvores de Habitação e Infra (aberto por padrão)
+        // Painel lateral direito exclusivo da árvore ativa (Habitação ou Infra)
         let treeSearchBar = UI.div(
             'producao-tree-search-wrap',
             UI.div(
@@ -72,7 +97,7 @@ class ProducaoView extends View
                     type: 'text',
                     id: 'producao-tree-search',
                     class: 'form-control border-start-0',
-                    placeholder: 'Filtrar em Habitação ou Infra...'
+                    placeholder: 'Filtrar itens de ' + meta.titulo + '...'
                 })
             )
         );
@@ -88,8 +113,8 @@ class ProducaoView extends View
             'producao-tree-panel-header',
             UI.div(
                 'd-flex align-items-center gap-2',
-                UI.icon('bi-diagram-3-fill', 'text-primary') +
-                UI.strong('Árvores de Produção', 'producao-tree-panel-title')
+                UI.icon(meta.icone, 'producao-section-icon-' + meta.tone) +
+                UI.strong('Árvore de ' + meta.titulo, 'producao-tree-panel-title')
             ) +
             treeHeaderActions
         );
@@ -97,8 +122,7 @@ class ProducaoView extends View
         let treePanelBody = UI.div(
             'producao-tree-panel-body',
             treeSearchBar +
-            UI.div('', '', { id: 'producao-tree-habitacao-wrap' }) +
-            UI.div('', '', { id: 'producao-tree-infra-wrap' })
+            UI.div('', '', { id: 'producao-tree-container' })
         );
 
         let rightPanel = UI.element(
@@ -109,12 +133,12 @@ class ProducaoView extends View
 
         let workspace = UI.div('producao-workspace', mainPane + rightPanel, { id: 'producao-workspace' });
 
-        // Modal de criação e edição de nó das árvores Habitação / Infra
+        // Modal de criação e edição de nó da árvore ativa
         let modalBody =
             UI.hidden('no-id', '') +
             UI.hidden('no-obra-id', '') +
             UI.hidden('no-parent-id', '') +
-            UI.hidden('no-categoria', '') +
+            UI.hidden('no-categoria', meta.key) +
             UI.div('alert alert-light border py-2 px-3 mb-3 small', '', { id: 'no-contexto-info' }) +
             UI.row(
                 UI.col(4, UI.input('text', 'no-codigo', false, 'Código (opcional)', '')) +
@@ -136,7 +160,7 @@ class ProducaoView extends View
             UI.button('btn-cancelar-no', 'Cancelar', 'btn-outline-secondary', { 'data-bs-dismiss': 'modal' }) +
             UI.button('btn-salvar-no', 'Salvar Item', 'btn-primary');
 
-        let modalNo = UI.modal('modal-producao-no', 'Item de Produção', modalBody, modalFooter);
+        let modalNo = UI.modal('modal-producao-no', 'Item de ' + meta.titulo, modalBody, modalFooter);
 
         jQuery('.conteudo-interno').html(header + kpiRow + workspace + modalNo);
         this.bindEvents();
@@ -157,6 +181,7 @@ class ProducaoView extends View
             if (novaObra > 0)
             {
                 self.obraIdSelecionada = novaObra;
+                ProducaoView.ultimaObraId = novaObra;
                 self.selectedNodeId = null;
                 self.carregarProducao();
             }
@@ -173,19 +198,17 @@ class ProducaoView extends View
         jQuery(document).on('input.producaoView', '#producao-tree-search', function()
         {
             self.termoBusca = String(jQuery(this).val() || '').trim().toLowerCase();
-            self.renderArvores();
+            self.renderArvore();
         });
 
         // Expandir / Recolher todos os nós
         jQuery(document).on('click.producaoView', '#btn-arvore-expandir-tudo', function()
         {
-            self.expandedSections.habitacao = true;
-            self.expandedSections.infra = true;
             self.nos.forEach(function(n)
             {
                 self.expandedNodes[String(n.id)] = true;
             });
-            self.renderArvores();
+            self.renderArvore();
         });
 
         jQuery(document).on('click.producaoView', '#btn-arvore-recolher-tudo', function()
@@ -194,18 +217,7 @@ class ProducaoView extends View
             {
                 self.expandedNodes[String(n.id)] = false;
             });
-            self.renderArvores();
-        });
-
-        // Expandir / Recolher cabeçalho das seções (Habitação ou Infra)
-        jQuery(document).on('click.producaoView', '.producao-section-toggle', function()
-        {
-            let cat = jQuery(this).attr('data-categoria');
-            if (cat)
-            {
-                self.expandedSections[cat] = !self.expandedSections[cat];
-                self.renderArvores();
-            }
+            self.renderArvore();
         });
 
         // Expandir / Recolher um nó pai específico na árvore
@@ -216,7 +228,7 @@ class ProducaoView extends View
             if (id)
             {
                 self.expandedNodes[id] = !self.expandedNodes[id];
-                self.renderArvores();
+                self.renderArvore();
             }
         });
 
@@ -232,17 +244,16 @@ class ProducaoView extends View
             {
                 self.selectedNodeId = id;
                 self.garantirAncestraisExpandidos(id);
-                self.renderArvores();
+                self.renderArvore();
                 self.renderDetalhes();
             }
         });
 
-        // Botão adicionar raiz (Habitação ou Infra)
+        // Botão adicionar item raiz na categoria ativa
         jQuery(document).on('click.producaoView', '.btn-add-raiz-arvore', function(e)
         {
             e.stopPropagation();
-            let cat = jQuery(this).attr('data-categoria');
-            self.abrirModalNo({ categoria: cat, parentId: null });
+            self.abrirModalNo({ categoria: self.categoria, parentId: null });
         });
 
         // Botão adicionar subitem filho de um nó
@@ -255,7 +266,7 @@ class ProducaoView extends View
             {
                 return;
             }
-            self.abrirModalNo({ categoria: parentNode.categoria, parentId: parentNode.id });
+            self.abrirModalNo({ categoria: self.categoria, parentId: parentNode.id });
         });
 
         // Botão editar nó
@@ -285,7 +296,7 @@ class ProducaoView extends View
                 ? 'Deseja excluir "' + node.nome + '" e todos os seus subitens vinculados?'
                 : 'Deseja excluir o item "' + node.nome + '"?';
 
-            AppApi.confirm('Excluir Item de Produção', aviso, async function()
+            AppApi.confirm('Excluir Item de ' + self.getCategoriaMeta().titulo, aviso, async function()
             {
                 try
                 {
@@ -368,11 +379,11 @@ class ProducaoView extends View
         let $workspace = jQuery('#producao-workspace');
         $panel.toggleClass('is-collapsed', !this.panelAberto);
         $workspace.toggleClass('panel-collapsed', !this.panelAberto);
-        jQuery('#label-toggle-arvore').text(this.panelAberto ? 'Ocultar Árvores' : 'Abrir Árvores');
+        jQuery('#label-toggle-arvore').text(this.panelAberto ? 'Ocultar Árvore' : 'Abrir Árvore');
     }
 
     /**
-     * Carrega a lista de obras e, em seguida, as árvores de Produção da obra ativa.
+     * Carrega a lista de obras e, em seguida, os itens da árvore da categoria ativa.
      */
     async carregarInicial()
     {
@@ -387,9 +398,9 @@ class ProducaoView extends View
                 jQuery('#producao-obra-select').html(UI.element('option', { value: '' }, 'Nenhuma obra cadastrada'));
                 jQuery('#producao-kpis').empty();
                 jQuery('#producao-detail-container').html(
-                    r.emptyState('bi-building', 'Nenhuma obra cadastrada', 'Cadastre uma obra em Bases e Obras para montar a árvore de Produção.')
+                    r.emptyState('bi-building', 'Nenhuma obra cadastrada', 'Cadastre uma obra em Bases e Obras para montar a árvore.')
                 );
-                this.renderArvores();
+                this.renderArvore();
                 return;
             }
 
@@ -400,7 +411,11 @@ class ProducaoView extends View
             }).join('');
 
             jQuery('#producao-obra-select').html(optionsHtml);
-            this.obraIdSelecionada = Number(this.obras[0].id);
+
+            // Mantém a mesma obra ao alternar entre Habitação e Infra
+            let obraSalva = ProducaoView.ultimaObraId && this.obras.some(function(o) { return Number(o.id) === Number(ProducaoView.ultimaObraId); });
+            this.obraIdSelecionada = obraSalva ? Number(ProducaoView.ultimaObraId) : Number(this.obras[0].id);
+            ProducaoView.ultimaObraId = this.obraIdSelecionada;
             jQuery('#producao-obra-select').val(String(this.obraIdSelecionada));
 
             await this.carregarProducao();
@@ -414,7 +429,7 @@ class ProducaoView extends View
     }
 
     /**
-     * Carrega todos os nós de Produção (Habitação e Infra) da obra selecionada.
+     * Carrega todos os nós da categoria ativa (Habitação ou Infra) para a obra selecionada.
      */
     async carregarProducao()
     {
@@ -426,10 +441,13 @@ class ProducaoView extends View
 
         try
         {
-            let lista = await AppApi.get('producao', { obra_id: this.obraIdSelecionada });
+            let lista = await AppApi.get('producao', {
+                obra_id: this.obraIdSelecionada,
+                categoria: this.categoria
+            });
             this.nos = Array.isArray(lista) ? lista : [];
 
-            // Expande o primeiro nível por padrão ao carregar a obra pela primeira vez
+            // Expande o primeiro nível por padrão ao carregar a árvore
             let self = this;
             this.nos.forEach(function(n)
             {
@@ -440,25 +458,23 @@ class ProducaoView extends View
                 }
             });
 
-            // Seleciona automaticamente o primeiro item caso nenhum esteja selecionado ou tenha sido removido
+            // Seleciona automaticamente o primeiro item raiz caso nenhum esteja selecionado
             if (!this.selectedNodeId || !this.findNode(this.selectedNodeId))
             {
-                let primeiro = this.nos.find(function(n) { return n.categoria === 'habitacao' && !n.parent_id; })
-                    || this.nos.find(function(n) { return !n.parent_id; })
-                    || this.nos[0]
-                    || null;
+                let raizes = this.getChildren(null);
+                let primeiro = raizes[0] || this.nos[0] || null;
                 this.selectedNodeId = primeiro ? Number(primeiro.id) : null;
             }
 
             this.renderKpis();
-            this.renderArvores();
+            this.renderArvore();
             this.renderDetalhes();
             this.aplicarEstadoPainel();
         }
         catch (err)
         {
             jQuery('#producao-detail-container').html(
-                r.emptyState('bi-exclamation-triangle', 'Falha ao carregar Produção', 'Não foi possível consultar os itens desta obra.')
+                r.emptyState('bi-exclamation-triangle', 'Falha ao carregar ' + this.getCategoriaMeta().titulo, 'Não foi possível consultar os itens desta obra.')
             );
         }
     }
@@ -473,16 +489,12 @@ class ProducaoView extends View
     }
 
     /**
-     * Retorna os filhos diretos de um nó (ou raízes de uma categoria quando parentId === null).
+     * Retorna os filhos diretos de um nó (ou nós raiz quando parentId === null).
      */
-    getChildren(parentId, categoria = null)
+    getChildren(parentId)
     {
         return this.nos.filter(function(n)
         {
-            if (categoria && n.categoria !== categoria)
-            {
-                return false;
-            }
             if (parentId === null)
             {
                 return n.parent_id === null || n.parent_id === '' || Number(n.parent_id) === 0;
@@ -496,8 +508,7 @@ class ProducaoView extends View
     }
 
     /**
-     * Calcula o percentual efetivo de um nó: se possuir filhos, faz a média recursiva dos filhos;
-     * caso seja folha, retorna o progresso salvo diretamente no nó.
+     * Calcula o percentual efetivo de um nó (média recursiva dos filhos ou progresso direto na folha).
      */
     calcularProgressoNo(nodeId)
     {
@@ -518,11 +529,11 @@ class ProducaoView extends View
     }
 
     /**
-     * Calcula o progresso médio de uma árvore completa ('habitacao' ou 'infra').
+     * Calcula o avanço médio geral da árvore ativa (Habitação ou Infra).
      */
-    calcularProgressoCategoria(categoria)
+    calcularProgressoGeral()
     {
-        let raizes = this.getChildren(null, categoria);
+        let raizes = this.getChildren(null);
         if (!raizes.length)
         {
             return 0;
@@ -542,10 +553,6 @@ class ProducaoView extends View
     garantirAncestraisExpandidos(nodeId)
     {
         let current = this.findNode(nodeId);
-        if (current)
-        {
-            this.expandedSections[current.categoria] = true;
-        }
         while (current && current.parent_id)
         {
             this.expandedNodes[String(current.parent_id)] = true;
@@ -568,54 +575,49 @@ class ProducaoView extends View
     }
 
     /**
-     * Renderiza os 4 indicadores KPI no topo da tela de Produção.
+     * Renderiza os 4 indicadores KPI focados na janela ativa (Habitação ou Infra).
      */
     renderKpis()
     {
         let r = UI.getRenderer();
-        let habNos = this.nos.filter(function(n) { return n.categoria === 'habitacao'; });
-        let infNos = this.nos.filter(function(n) { return n.categoria === 'infra'; });
-
-        let progHab = this.calcularProgressoCategoria('habitacao');
-        let progInf = this.calcularProgressoCategoria('infra');
-
-        let categoriasComDados = (habNos.length ? 1 : 0) + (infNos.length ? 1 : 0);
-        let progGeral = categoriasComDados > 0
-            ? ((habNos.length ? progHab : 0) + (infNos.length ? progInf : 0)) / categoriasComDados
-            : 0;
+        let meta = this.getCategoriaMeta();
+        let progGeral = this.calcularProgressoGeral();
+        let raizes = this.getChildren(null);
 
         let self = this;
         let folhas = this.nos.filter(function(n) { return self.getChildren(n.id).length === 0; });
         let concluidas = folhas.filter(function(n) { return n.status === 'concluido' || Number(n.progresso || 0) >= 100; }).length;
+        let emAndamento = folhas.filter(function(n) { return n.status === 'em_andamento'; }).length;
+        let atrasadas = folhas.filter(function(n) { return n.status === 'atrasado'; }).length;
 
         let html =
             UI.col('col-6 col-xl-3', r.kpiCard({
-                label: 'Avanço Geral',
+                label: 'Avanço ' + meta.titulo,
                 value: AppApi.formatNota(progGeral),
-                icon: 'bi-graph-up-arrow',
+                icon: meta.icone,
                 tone: 'primary',
-                subtitle: this.nos.length + ' itens cadastrados'
+                subtitle: raizes.length + ' grupo(s) principal(is)'
             })) +
             UI.col('col-6 col-xl-3', r.kpiCard({
-                label: 'Habitação',
-                value: AppApi.formatNota(progHab),
-                icon: 'bi-house-door-fill',
-                tone: 'navy',
-                subtitle: habNos.length + ' itens na árvore'
-            })) +
-            UI.col('col-6 col-xl-3', r.kpiCard({
-                label: 'Infra',
-                value: AppApi.formatNota(progInf),
-                icon: 'bi-signpost-split-fill',
-                tone: 'info',
-                subtitle: infNos.length + ' itens na árvore'
+                label: 'Itens na Árvore',
+                value: String(this.nos.length),
+                icon: 'bi-diagram-3',
+                tone: meta.tone,
+                subtitle: folhas.length + ' atividade(s) final(is)'
             })) +
             UI.col('col-6 col-xl-3', r.kpiCard({
                 label: 'Etapas Concluídas',
                 value: concluidas + ' / ' + folhas.length,
                 icon: 'bi-check2-circle',
-                tone: 'warning',
-                subtitle: 'Atividades finais (folhas)'
+                tone: 'navy',
+                subtitle: 'Atividades 100% finalizadas'
+            })) +
+            UI.col('col-6 col-xl-3', r.kpiCard({
+                label: atrasadas > 0 ? 'Em Atraso' : 'Em Andamento',
+                value: String(atrasadas > 0 ? atrasadas : emAndamento),
+                icon: atrasadas > 0 ? 'bi-exclamation-triangle-fill' : 'bi-hourglass-split',
+                tone: atrasadas > 0 ? 'danger' : 'warning',
+                subtitle: atrasadas > 0 ? emAndamento + ' em andamento' : 'Frentes em execução'
             }));
 
         jQuery('#producao-kpis').html(html);
@@ -641,37 +643,20 @@ class ProducaoView extends View
     }
 
     /**
-     * Renderiza as duas árvores independentes (Habitação e Infra) no painel lateral direito.
+     * Renderiza a árvore exclusiva da janela ativa (Habitação ou Infra) no painel direito.
      */
-    renderArvores()
-    {
-        jQuery('#producao-tree-habitacao-wrap').html(
-            this.renderSecaoArvore('habitacao', 'Habitação', 'bi-house-door-fill', 'navy')
-        );
-        jQuery('#producao-tree-infra-wrap').html(
-            this.renderSecaoArvore('infra', 'Infra', 'bi-signpost-split-fill', 'info')
-        );
-    }
-
-    /**
-     * Monta uma seção de árvore completa (cabeçalho retrátil + lista hierárquica recursiva).
-     */
-    renderSecaoArvore(categoria, titulo, icone, tone)
+    renderArvore()
     {
         let r = UI.getRenderer();
-        let nosCat = this.nos.filter(function(n) { return n.categoria === categoria; });
-        let raizes = this.getChildren(null, categoria);
-        let progressoCat = this.calcularProgressoCategoria(categoria);
-        let aberta = this.termoBusca ? true : !!this.expandedSections[categoria];
+        let meta = this.getCategoriaMeta();
+        let raizes = this.getChildren(null);
+        let progressoCat = this.calcularProgressoGeral();
 
-        let chevronIcon = aberta ? 'bi-chevron-down' : 'bi-chevron-right';
         let headerLeft = UI.div(
-            'd-flex align-items-center gap-2 producao-section-toggle flex-grow-1',
-            UI.icon(chevronIcon, 'producao-tree-chevron') +
-            UI.icon(icone, 'producao-section-icon producao-section-icon-' + tone) +
-            UI.strong(titulo, 'producao-section-title') +
-            r.statusBadge(String(nosCat.length), 'secondary', 'producao-count-pill'),
-            { 'data-categoria': categoria, role: 'button' }
+            'd-flex align-items-center gap-2 flex-grow-1',
+            UI.icon(meta.icone, 'producao-section-icon producao-section-icon-' + meta.tone) +
+            UI.strong(meta.titulo, 'producao-section-title') +
+            r.statusBadge(String(this.nos.length), 'secondary', 'producao-count-pill')
         );
 
         let headerRight = UI.div(
@@ -681,42 +666,40 @@ class ProducaoView extends View
                 '',
                 UI.icon('bi-plus-lg'),
                 'btn-outline-primary btn-sm producao-mini-btn btn-add-raiz-arvore',
-                { 'data-categoria': categoria, title: 'Adicionar item raiz em ' + titulo }
+                { title: 'Adicionar item raiz em ' + meta.titulo }
             )
         );
 
         let headerHtml = UI.div('producao-tree-section-header', headerLeft + headerRight);
 
+        let self = this;
+        let raizesVisiveis = raizes.filter(function(n) { return self.noCombinaComBusca(n); });
         let bodyContent = '';
-        if (aberta)
-        {
-            let self = this;
-            let raizesVisiveis = raizes.filter(function(n) { return self.noCombinaComBusca(n); });
 
-            if (!raizesVisiveis.length)
+        if (!raizesVisiveis.length)
+        {
+            let msg = this.termoBusca
+                ? 'Nenhum item encontrado para o filtro.'
+                : 'Nenhum item cadastrado em ' + meta.titulo + '.';
+            bodyContent = UI.div(
+                'producao-tree-empty',
+                UI.small(msg, 'text-muted d-block mb-2') +
+                (!this.termoBusca
+                    ? UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Criar primeiro item', 'btn-outline-primary btn-sm btn-add-raiz-arvore')
+                    : '')
+            );
+        }
+        else
+        {
+            let itemsHtml = raizesVisiveis.map(function(raiz)
             {
-                let msg = this.termoBusca
-                    ? 'Nenhum item encontrado para o filtro.'
-                    : 'Nenhum item em ' + titulo + '.';
-                bodyContent = UI.div(
-                    'producao-tree-empty',
-                    UI.small(msg, 'text-muted d-block mb-2') +
-                    (!this.termoBusca
-                        ? UI.button('', UI.icon('bi-plus-lg', 'me-1') + 'Criar primeiro item', 'btn-outline-primary btn-sm btn-add-raiz-arvore', { 'data-categoria': categoria })
-                        : '')
-                );
-            }
-            else
-            {
-                let itemsHtml = raizesVisiveis.map(function(raiz)
-                {
-                    return self.renderNoArvore(raiz, 0);
-                }).join('');
-                bodyContent = UI.ul(itemsHtml, 'producao-tree-list');
-            }
+                return self.renderNoArvore(raiz, 0);
+            }).join('');
+            bodyContent = UI.ul(itemsHtml, 'producao-tree-list');
         }
 
-        return UI.div('producao-tree-section producao-tree-section-' + categoria, headerHtml + bodyContent);
+        let sectionHtml = UI.div('producao-tree-section producao-tree-section-' + meta.key, headerHtml + bodyContent);
+        jQuery('#producao-tree-container').html(sectionHtml);
     }
 
     /**
@@ -801,28 +784,24 @@ class ProducaoView extends View
     renderDetalhes()
     {
         let r = UI.getRenderer();
+        let meta = this.getCategoriaMeta();
         let node = this.selectedNodeId ? this.findNode(this.selectedNodeId) : null;
 
         if (!node)
         {
-            let acoesVazio = UI.div(
-                'd-flex justify-content-center gap-2 flex-wrap mt-2',
-                UI.button('', UI.icon('bi-house-door-fill', 'me-1') + 'Novo Item em Habitação', 'btn-navy btn-sm btn-add-raiz-arvore', { 'data-categoria': 'habitacao' }) +
-                UI.button('', UI.icon('bi-signpost-split-fill', 'me-1') + 'Novo Item em Infra', 'btn-outline-primary btn-sm btn-add-raiz-arvore', { 'data-categoria': 'infra' })
+            let acaoVazio = UI.div(
+                'd-flex justify-content-center mt-2',
+                UI.button('', UI.icon(meta.icone, 'me-1') + 'Novo Item em ' + meta.titulo, 'btn-primary btn-sm btn-add-raiz-arvore')
             );
             jQuery('#producao-detail-container').html(
                 UI.card(
-                    UI.icon('bi-bricks', 'me-1') + ' Painel de Produção',
-                    r.emptyState('bi-diagram-3', 'Selecione um item nas árvores de Habitação ou Infra à direita', '', acoesVazio)
+                    UI.icon(meta.icone, 'me-1') + ' ' + meta.tituloPagina,
+                    r.emptyState('bi-diagram-3', 'Selecione um item na árvore de ' + meta.titulo + ' à direita', '', acaoVazio)
                 )
             );
             return;
         }
 
-        let isHabitacao = node.categoria === 'habitacao';
-        let categoriaLabel = isHabitacao ? 'Habitação' : 'Infra';
-        let categoriaTone = isHabitacao ? 'navy' : 'info';
-        let categoriaIcon = isHabitacao ? 'bi-house-door-fill' : 'bi-signpost-split-fill';
         let stMeta = this.getStatusMeta(node.status);
         let filhos = this.getChildren(node.id);
         let temFilhos = filhos.length > 0;
@@ -832,7 +811,7 @@ class ProducaoView extends View
         // Breadcrumb clicável
         let trilha = this.montarTrilhaAncestrais(node);
         let breadcrumbItems = [
-            UI.span('producao-crumb-root', UI.icon(categoriaIcon, 'me-1') + categoriaLabel)
+            UI.span('producao-crumb-root', UI.icon(meta.icone, 'me-1') + meta.titulo)
         ];
         trilha.forEach(function(item, idx)
         {
@@ -864,7 +843,7 @@ class ProducaoView extends View
         // Metadados e badges principais
         let badgesHtml = UI.div(
             'd-flex align-items-center flex-wrap gap-2 mb-3',
-            r.statusBadge(UI.icon(categoriaIcon, 'me-1') + categoriaLabel, categoriaTone) +
+            r.statusBadge(UI.icon(meta.icone, 'me-1') + meta.titulo, meta.tone) +
             (node.codigo ? r.statusBadge(AppApi.esc(node.codigo), 'secondary') : '') +
             r.statusBadge(stMeta.label, stMeta.tone) +
             (temFilhos ? r.statusBadge(filhos.length + ' subitem(ns)', 'primary') : r.statusBadge('Atividade final', 'secondary'))
@@ -988,7 +967,7 @@ class ProducaoView extends View
         }
 
         let cardHtml = r.card(
-            UI.icon(categoriaIcon, 'me-1') + AppApi.esc(node.nome),
+            UI.icon(meta.icone, 'me-1') + AppApi.esc(node.nome),
             breadcrumbHtml + badgesHtml + progressoBox + obsBox + subitensSection,
             '',
             '',
@@ -999,29 +978,28 @@ class ProducaoView extends View
     }
 
     /**
-     * Abre o modal para criação ou edição de um nó na árvore de Habitação ou Infra.
+     * Abre o modal para criação ou edição de um nó na árvore ativa.
      */
     abrirModalNo(opts = {})
     {
+        let meta = this.getCategoriaMeta();
         let node = opts.node || null;
-        let categoria = node ? node.categoria : (opts.categoria || 'habitacao');
         let parentId = node ? (node.parent_id || '') : (opts.parentId || '');
         let parentNode = parentId ? this.findNode(parentId) : null;
-        let catLabel = categoria === 'habitacao' ? 'Habitação' : 'Infra';
 
-        jQuery('#modal-producao-noLabel').text(node ? 'Editar Item de Produção' : 'Novo Item em ' + catLabel);
+        jQuery('#modal-producao-noLabel').text(node ? 'Editar Item de ' + meta.titulo : 'Novo Item em ' + meta.titulo);
         jQuery('#no-id').val(node ? String(node.id) : '');
         jQuery('#no-obra-id').val(String(this.obraIdSelecionada || ''));
         jQuery('#no-parent-id').val(parentId ? String(parentId) : '');
-        jQuery('#no-categoria').val(categoria);
+        jQuery('#no-categoria').val(this.categoria);
         jQuery('#no-codigo').val(node ? (node.codigo || '') : '');
         jQuery('#no-nome').val(node ? (node.nome || '') : '');
         jQuery('#no-status').val(node ? (node.status || 'nao_iniciado') : 'nao_iniciado');
         jQuery('#no-progresso').val(node ? String(Math.round(Number(node.progresso || 0))) : '0');
-        jQuery('#no-ordem').val(node ? String(Number(node.ordem || 0)) : String(this.getChildren(parentId ? Number(parentId) : null, categoria).length + 1));
+        jQuery('#no-ordem').val(node ? String(Number(node.ordem || 0)) : String(this.getChildren(parentId ? Number(parentId) : null).length + 1));
         jQuery('#no-observacoes').val(node ? (node.observacoes || '') : '');
 
-        let contextoTexto = 'Árvore: ' + catLabel + (parentNode ? ' · Vinculado a: ' + parentNode.nome : ' · Item Raiz');
+        let contextoTexto = 'Árvore: ' + meta.titulo + (parentNode ? ' · Vinculado a: ' + parentNode.nome : ' · Item Raiz');
         jQuery('#no-contexto-info').text(contextoTexto);
 
         UI.showModal('modal-producao-no');
@@ -1039,7 +1017,7 @@ class ProducaoView extends View
         let id = jQuery('#no-id').val();
         let payload = {
             obra_id: Number(jQuery('#no-obra-id').val() || this.obraIdSelecionada || 0),
-            categoria: jQuery('#no-categoria').val() || 'habitacao',
+            categoria: this.categoria,
             parent_id: jQuery('#no-parent-id').val() ? Number(jQuery('#no-parent-id').val()) : null,
             codigo: String(jQuery('#no-codigo').val() || '').trim(),
             nome: String(jQuery('#no-nome').val() || '').trim(),
@@ -1051,7 +1029,7 @@ class ProducaoView extends View
 
         if (!payload.nome)
         {
-            AppApi.toast('Informe o nome do item de produção.', 'warning');
+            AppApi.toast('Informe o nome do item.', 'warning');
             jQuery('#no-nome').trigger('focus');
             return;
         }
@@ -1078,7 +1056,6 @@ class ProducaoView extends View
                 {
                     this.expandedNodes[String(payload.parent_id)] = true;
                 }
-                this.expandedSections[payload.categoria] = true;
             }
 
             await this.carregarProducao();

@@ -10,12 +10,22 @@ const KoreConfig = {
         { url: '', controller: 'DashboardController' },
         { url: 'dashboard', controller: 'DashboardController' },
         { url: 'producao', controller: 'ProducaoController' },
+        { url: 'producao/:categoria', controller: 'ProducaoController' },
         { url: 'obras', controller: 'ObrasController' }
     ],
 
     MENU: [
         { title: 'Visão Geral', url: '#/dashboard', icon: 'bi-speedometer2' },
-        { title: 'Produção', url: '#/producao', icon: 'bi-bricks' },
+        {
+            title: 'Produção',
+            url: '#/producao',
+            icon: 'bi-bricks',
+            type: 'submenu',
+            children: [
+                { title: 'Habitação', url: '#/producao/habitacao', icon: 'bi-house-door-fill' },
+                { title: 'Infra', url: '#/producao/infra', icon: 'bi-signpost-split-fill' }
+            ]
+        },
         { title: 'Bases e Obras', url: '#/obras', icon: 'bi-building' }
     ]
 };
