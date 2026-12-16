@@ -456,11 +456,16 @@ class Grades extends Controller
         );
 
         $updated = Model::query("SELECT * FROM producao_grade_itens WHERE id = ? LIMIT 1", [$itemId])->fetch(PDO::FETCH_ASSOC);
-        return $this->json(['message' => 'Item da grade atualizado!', 'data' => $updated]);
+        if ($updated)
+        {
+            $this->sincronizarItemComObrasVinculadas(Model::getPdo(), (int) $atual['grade_id'], $atual, $updated);
+        }
+        return $this->json(['message' => 'Item da grade atualizado e sincronizado!', 'data' => $updated]);
     }
 
     /**
-     * Salva em lote (transacional) edições inline feitas na tabela de Cadastro de Grade.
+     * Salva em lote (transacional) edições inline feitas na tabela de Cadastro de Grade
+     * e propaga as alterações da base para obras vinculadas sem perder lançamentos mensais.
      * Endpoint: POST /grades/itens_lote
      */
     public function post_itens_lote()
@@ -480,6 +485,7 @@ class Grades extends Controller
         try
         {
             $pdo->beginTransaction();
+            $stmtAntes = $pdo->prepare("SELECT * FROM producao_grade_itens WHERE id = ? AND grade_id = ? LIMIT 1");
             $stmt = $pdo->prepare(
                 "UPDATE producao_grade_itens
                  SET codigo = ?, codigo_composicao = ?, nome = ?, unidade = ?,
@@ -496,6 +502,16 @@ class Grades extends Controller
                 {
                     continue;
                 }
+                $stmtAntes->execute([$id, $gradeId]);
+                $antes = $stmtAntes->fetch(PDO::FETCH_ASSOC);
+                if (!$antes)
+                {
+                    continue;
+                }
+
+                $codigo = trim((string) ($it['codigo'] ?? ''));
+                $comp = trim((string) ($it['codigo_composicao'] ?? ''));
+                $unidade = strtoupper(trim((string) ($it['unidade'] ?? '')));
                 $qtdTotal = max(0.0, round((float) ($it['quantidade_total'] ?? 0), 4));
                 $qtdRev = (isset($it['quantidade_revisada']) && $it['quantidade_revisada'] !== '' && $it['quantidade_revisada'] !== null && (float) $it['quantidade_revisada'] > 0)
                     ? round((float) $it['quantidade_revisada'], 4)
@@ -510,10 +526,10 @@ class Grades extends Controller
                     : null;
 
                 $stmt->execute([
-                    trim((string) ($it['codigo'] ?? '')),
-                    trim((string) ($it['codigo_composicao'] ?? '')),
+                    $codigo,
+                    $comp,
                     $nome,
-                    strtoupper(trim((string) ($it['unidade'] ?? ''))),
+                    $unidade,
                     $qtdTotal,
                     $qtdRev,
                     $qtdDiv,
@@ -523,11 +539,26 @@ class Grades extends Controller
                     $id,
                     $gradeId
                 ]);
+
+                $depois = [
+                    'categoria' => $antes['categoria'],
+                    'codigo' => $codigo,
+                    'codigo_composicao' => $comp,
+                    'nome' => $nome,
+                    'unidade' => $unidade,
+                    'quantidade_total' => $qtdTotal,
+                    'quantidade_revisada' => $qtdRev,
+                    'qtd_divisao' => $qtdDiv,
+                    'qtd_por_apto_real' => $qtdReal,
+                    'valor_orcado' => $orcado,
+                    'dados_extras_json' => $extras
+                ];
+                $this->sincronizarItemComObrasVinculadas($pdo, $gradeId, $antes, $depois);
                 $salvos++;
             }
 
             $pdo->commit();
-            return $this->json(['message' => "{$salvos} item(ns) da grade salvos com sucesso!", 'saved_count' => $salvos]);
+            return $this->json(['message' => "{$salvos} item(ns) da grade salvos e sincronizados com obras vinculadas!", 'saved_count' => $salvos]);
         }
         catch (Throwable $e)
         {
@@ -923,6 +954,70 @@ class Grades extends Controller
         {
             if ($pdo->inTransaction()) { $pdo->rollBack(); }
             return $this->error('Falha ao aplicar grade na obra: ' . $e->getMessage(), 500);
+        }
+    }
+
+    /**
+     * Propaga alterações da base da Grade (quantidades, divisão, orçado, descrição e extras)
+     * para producao_nos de todas as obras vinculadas a essa grade, preservando lançamentos mensais.
+     */
+    private function sincronizarItemComObrasVinculadas(PDO $pdo, int $gradeId, array $antes, array $depois): void
+    {
+        $stmtObras = $pdo->prepare("SELECT id FROM obras WHERE grade_id = ?");
+        $stmtObras->execute([$gradeId]);
+        $obraIds = $stmtObras->fetchAll(PDO::FETCH_COLUMN);
+        if (empty($obraIds))
+        {
+            return;
+        }
+
+        $cat = (string) ($antes['categoria'] ?? $depois['categoria'] ?? 'habitacao');
+        $oldCod = trim((string) ($antes['codigo'] ?? ''));
+        $oldNome = trim((string) ($antes['nome'] ?? ''));
+
+        $stmtUpdCod = $pdo->prepare(
+            "UPDATE producao_nos
+             SET codigo = ?, codigo_composicao = ?, nome = ?, unidade = ?,
+                 quantidade_total = ?, quantidade_revisada = ?, qtd_divisao = ?, qtd_por_apto_real = ?,
+                 valor_orcado = ?, dados_extras_json = ?, updated_at = CURRENT_TIMESTAMP
+             WHERE obra_id = ? AND categoria = ? AND codigo = ?"
+        );
+        $stmtUpdNome = $pdo->prepare(
+            "UPDATE producao_nos
+             SET codigo = ?, codigo_composicao = ?, nome = ?, unidade = ?,
+                 quantidade_total = ?, quantidade_revisada = ?, qtd_divisao = ?, qtd_por_apto_real = ?,
+                 valor_orcado = ?, dados_extras_json = ?, updated_at = CURRENT_TIMESTAMP
+             WHERE obra_id = ? AND categoria = ? AND nome = ?"
+        );
+
+        foreach ($obraIds as $oidRaw)
+        {
+            $oid = (int) $oidRaw;
+            $baseParams = [
+                trim((string) ($depois['codigo'] ?? '')),
+                trim((string) ($depois['codigo_composicao'] ?? '')),
+                trim((string) ($depois['nome'] ?? '')),
+                strtoupper(trim((string) ($depois['unidade'] ?? ''))),
+                (float) ($depois['quantidade_total'] ?? 0),
+                $depois['quantidade_revisada'] ?? null,
+                max(0.0001, (float) ($depois['qtd_divisao'] ?? 1)),
+                $depois['qtd_por_apto_real'] ?? null,
+                (float) ($depois['valor_orcado'] ?? 0),
+                $depois['dados_extras_json'] ?? null
+            ];
+
+            if ($oldCod !== '')
+            {
+                $stmtUpdCod->execute(array_merge($baseParams, [$oid, $cat, $oldCod]));
+                if ($stmtUpdCod->rowCount() > 0)
+                {
+                    continue;
+                }
+            }
+            if ($oldNome !== '')
+            {
+                $stmtUpdNome->execute(array_merge($baseParams, [$oid, $cat, $oldNome]));
+            }
         }
     }
 

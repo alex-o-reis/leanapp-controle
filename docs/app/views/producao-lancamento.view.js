@@ -23,6 +23,9 @@ class ProducaoLancamentoView extends View
         this.competencia = ProducaoLancamentoView.ultimaCompetencia || AppApi.todayIso().substring(0, 7);
         this.blocos = ['BL 1'];
         this.colunasConfig = null;
+        let savedFin = null;
+        try { savedFin = localStorage.getItem('leanapp_lanc_mostrar_fin'); } catch (e) {}
+        this.mostrarFinanceiro = savedFin === null ? true : (savedFin === '1');
         this.itensGrade = [];
         this.alteracoes = {};
         this.filtroBusca = '';
@@ -280,94 +283,15 @@ class ProducaoLancamentoView extends View
             self.renderGrade();
         });
 
-        // Edição inline de QUANT. TOTAL
-        jQuery(document).on('input.producaoLancView', '.lanc-in-qtd-total', function()
+        // Alterna exibição das duas colunas financeiras opcionais (Previsto Liberado e Orçado Total)
+        jQuery(document).on('click.producaoLancView', '#btn-lanc-toggle-financeiro', function()
         {
-            let noId = Number(jQuery(this).attr('data-no-id') || 0);
-            let item = self.findItem(noId);
-            if (!item) { return; }
-
-            let estado = self.getEstadoLinha(item);
-            let oldPrev = estado.qtd_divisao > 0 ? (estado.quantidade_total / estado.qtd_divisao) : 0;
-            let realAcompanhavaPrev = Math.abs(estado.qtd_por_apto_real - oldPrev) < 0.01;
-
-            let novaQtd = Math.max(0, Number(jQuery(this).val() || 0));
-            let novoPrev = estado.qtd_divisao > 0 ? (novaQtd / estado.qtd_divisao) : 0;
-            let novoReal = realAcompanhavaPrev ? Math.round(novoPrev * 10000) / 10000 : estado.qtd_por_apto_real;
-
-            self.registrarAlteracao(item, {
-                quantidade_total: novaQtd,
-                qtd_por_apto_real: novoReal
-            });
-
-            let $row = jQuery(this).closest('tr');
-            if (realAcompanhavaPrev)
-            {
-                $row.find('.lanc-in-real').val(novoReal.toFixed(2));
-            }
-            self.atualizarCalculosLinha($row, item);
-            self.renderKpis();
+            self.mostrarFinanceiro = !self.mostrarFinanceiro;
+            try { localStorage.setItem('leanapp_lanc_mostrar_fin', self.mostrarFinanceiro ? '1' : '0'); } catch (e) {}
+            self.renderGrade();
         });
 
-        // Edição inline de QTDE PARA DIVISÃO
-        jQuery(document).on('input.producaoLancView', '.lanc-in-divisao', function()
-        {
-            let noId = Number(jQuery(this).attr('data-no-id') || 0);
-            let item = self.findItem(noId);
-            if (!item) { return; }
-
-            let estado = self.getEstadoLinha(item);
-            let oldPrev = estado.qtd_divisao > 0 ? (estado.quantidade_total / estado.qtd_divisao) : 0;
-            let realAcompanhavaPrev = Math.abs(estado.qtd_por_apto_real - oldPrev) < 0.01;
-
-            let novaDiv = Math.max(0.01, Number(jQuery(this).val() || 1));
-            let novoPrev = estado.quantidade_total / novaDiv;
-            let novoReal = realAcompanhavaPrev ? Math.round(novoPrev * 10000) / 10000 : estado.qtd_por_apto_real;
-
-            self.registrarAlteracao(item, {
-                qtd_divisao: novaDiv,
-                qtd_por_apto_real: novoReal
-            });
-
-            let $row = jQuery(this).closest('tr');
-            if (realAcompanhavaPrev)
-            {
-                $row.find('.lanc-in-real').val(novoReal.toFixed(2));
-            }
-            self.atualizarCalculosLinha($row, item);
-            self.renderKpis();
-        });
-
-        // Edição inline de QUANTIDADE POR APTO — REAL
-        jQuery(document).on('input.producaoLancView', '.lanc-in-real', function()
-        {
-            let noId = Number(jQuery(this).attr('data-no-id') || 0);
-            let item = self.findItem(noId);
-            if (!item) { return; }
-
-            let novoReal = Math.max(0, Number(jQuery(this).val() || 0));
-            self.registrarAlteracao(item, { qtd_por_apto_real: novoReal });
-            self.atualizarCalculosLinha(jQuery(this).closest('tr'), item);
-            self.renderKpis();
-        });
-
-        // Edição inline de QUANT. TOTAL REVISADA (Infra)
-        jQuery(document).on('input.producaoLancView', '.lanc-in-qtd-revisada', function()
-        {
-            let noId = Number(jQuery(this).attr('data-no-id') || 0);
-            let item = self.findItem(noId);
-            if (!item) { return; }
-
-            let rawVal = String(jQuery(this).val() || '').trim();
-            let novaRev = rawVal === '' ? null : Math.max(0, Number(rawVal || 0));
-            if (novaRev !== null && novaRev <= 0) { novaRev = null; }
-
-            self.registrarAlteracao(item, { quantidade_revisada: novaRev });
-            self.atualizarCalculosLinha(jQuery(this).closest('tr'), item);
-            self.renderKpis();
-        });
-
-        // Edição inline de PRODUÇÃO MENSAL direta (Infra)
+        // Edição inline de PRODUÇÃO MENSAL direta (Infra) — colunas base são editadas exclusivamente no Cadastro de Grade
         jQuery(document).on('input.producaoLancView', '.lanc-in-prod-mensal', function()
         {
             let noId = Number(jQuery(this).attr('data-no-id') || 0);
@@ -395,32 +319,6 @@ class ProducaoLancamentoView extends View
             self.registrarAlteracao(item, { blocos: novosBlocos });
             self.atualizarCalculosLinha(jQuery(this).closest('tr'), item);
             self.renderKpis();
-        });
-
-        // Edição inline de qualquer coluna personalizada criada na Grade
-        jQuery(document).on('input.producaoLancView', '.lanc-in-extra', function()
-        {
-            let noId = Number(jQuery(this).attr('data-no-id') || 0);
-            let extraKey = String(jQuery(this).attr('data-extra-key') || '');
-            let colType = String(jQuery(this).attr('data-col-type') || 'text');
-            let item = self.findItem(noId);
-            if (!item || !extraKey) { return; }
-
-            let est = self.getEstadoLinha(item);
-            let novosExtras = Object.assign({}, est.dados_extras || {});
-            let raw = jQuery(this).val();
-            if (colType === 'text')
-            {
-                novosExtras[extraKey] = String(raw || '');
-            }
-            else
-            {
-                let str = String(raw || '').trim();
-                novosExtras[extraKey] = str === '' ? '' : Number(str);
-            }
-
-            self.registrarAlteracao(item, { dados_extras: novosExtras });
-            jQuery(this).closest('tr').addClass('lanc-row-dirty');
         });
 
         // Navegação estilo Excel: Enter move o foco para a mesma coluna na linha de tarefa abaixo
@@ -606,6 +504,8 @@ class ProducaoLancamentoView extends View
 
         let extrasOrig = (item.dados_extras && typeof item.dados_extras === 'object') ? item.dados_extras : {};
         let extrasAlt = (alt && alt.dados_extras && typeof alt.dados_extras === 'object') ? alt.dados_extras : null;
+        let acumAntFin = Number(item.acumulado_anterior || 0);
+        let previstoLiberado = Math.round((acumAntFin + valorMes) * 100) / 100;
 
         return {
             is_infra: isInfra,
@@ -622,6 +522,8 @@ class ProducaoLancamentoView extends View
             producao_qtd_acum: producaoQtdAcum,
             percentual_produzido: percentualProduzido,
             valor_mes: valorMes,
+            valor_orcado: orc,
+            previsto_liberado: previstoLiberado,
             dados_extras: Object.assign({}, extrasOrig, extrasAlt || {})
         };
     }
@@ -646,6 +548,45 @@ class ProducaoLancamentoView extends View
         this.atualizarBarraRodape();
     }
 
+    /**
+     * Calcula os totais financeiros acumulados (Previsto Liberado e Orçado Total) para cada grupo pai.
+     */
+    calcularTotaisFinanceirosGrupos()
+    {
+        let self = this;
+        let byId = {};
+        let totais = {};
+        this.itensGrade.forEach(function(it)
+        {
+            byId[String(it.no_id)] = it;
+            if (it.is_parent)
+            {
+                totais[String(it.no_id)] = { previsto_liberado: 0, valor_orcado: 0 };
+            }
+        });
+
+        this.itensGrade.forEach(function(it)
+        {
+            if (it.is_parent) { return; }
+            let est = self.getEstadoLinha(it);
+            let cur = it;
+            let guard = 0;
+            while (cur && cur.parent_id && guard < 20)
+            {
+                let pid = String(cur.parent_id);
+                if (totais[pid])
+                {
+                    totais[pid].previsto_liberado += est.previsto_liberado;
+                    totais[pid].valor_orcado += est.valor_orcado;
+                }
+                cur = byId[pid];
+                guard++;
+            }
+        });
+
+        return totais;
+    }
+
     atualizarCalculosLinha($row, item)
     {
         let est = this.getEstadoLinha(item);
@@ -653,7 +594,23 @@ class ProducaoLancamentoView extends View
         $row.find('.lanc-cell-total-aptos').text(this.formatQty(est.total_aptos_acum));
         $row.find('.lanc-cell-prod-acum').text(this.formatQty(est.producao_qtd_acum));
         $row.find('.lanc-cell-pct-prod').text(this.formatQty(est.percentual_produzido) + '%');
+        $row.find('.lanc-cell-prev-liberado')
+            .text(AppApi.formatMoeda(est.previsto_liberado))
+            .toggleClass('text-success', est.previsto_liberado > 0);
         $row.toggleClass('lanc-row-dirty', !!this.alteracoes[String(item.no_id)]);
+
+        if (this.mostrarFinanceiro)
+        {
+            let totaisGrupos = this.calcularTotaisFinanceirosGrupos();
+            Object.keys(totaisGrupos).forEach(function(gid)
+            {
+                let $cell = jQuery('.lanc-grp-prev-liberado[data-group-id="' + gid + '"]');
+                if ($cell.length)
+                {
+                    $cell.text(AppApi.formatMoeda(totaisGrupos[gid].previsto_liberado));
+                }
+            });
+        }
     }
 
     /**
@@ -896,11 +853,25 @@ class ProducaoLancamentoView extends View
             UI.element('button', { type: 'button', class: 'producao-scope-btn btn-lanc-aba' + (this.filtroCategoria === 'todas' ? ' is-active' : ''), 'data-cat': 'todas' }, 'Todas')
         );
 
+        let finBtnCls = this.mostrarFinanceiro ? 'btn-primary btn-sm' : 'btn-outline-secondary btn-sm';
+        let finBtnLbl = this.mostrarFinanceiro ? 'Prev. Liberado / Orçado' : 'Ver Liberado / Orçado';
+
         let cardHeaderActions =
             abasExcel +
+            UI.button('btn-lanc-toggle-financeiro', UI.icon('bi-cash-coin', 'me-1') + finBtnLbl, finBtnCls, {
+                title: 'Exibir ou ocultar as colunas Previsto Liberado (conforme a produção) e Orçado Total'
+            }) +
             (this.filtroCategoria !== 'infra'
                 ? UI.button('btn-lanc-config-blocos', UI.icon('bi-columns-gap', 'me-1') + 'Blocos (' + this.blocos.length + ')', 'btn-outline-secondary btn-sm', { title: 'Adicionar ou remover colunas de blocos (BL 1, BL 2...)' })
                 : '') +
+            UI.href(
+                UI.icon('bi-sliders', 'me-1') + 'Editar Base',
+                '#/producao/grades',
+                '_self',
+                'btn btn-outline-secondary btn-sm',
+                {},
+                { title: 'Alterar quantidades, divisão, orçado ou colunas na base da Grade' }
+            ) +
             r.statusBadge(folhasCount + ' tarefa(s)', 'secondary', 'producao-count-pill');
 
         if (!visiveis.length)
@@ -935,11 +906,30 @@ class ProducaoLancamentoView extends View
             return 'text-end';
         };
 
-        let buildGroupRowCells = function(it, baseCols, trailingColsCount)
+        let totaisFinGrupos = this.mostrarFinanceiro ? this.calcularTotaisFinanceirosGrupos() : {};
+        let finColsCount = this.mostrarFinanceiro ? 2 : 0;
+
+        let buildGroupRowCells = function(it, baseCols, trailingLaunchColsCount)
         {
             let idxCod = baseCols.findIndex(function(c) { return c.key === 'codigo'; });
             let idxNome = baseCols.findIndex(function(c) { return c.key === 'nome'; });
-            let totalTableCols = baseCols.length + trailingColsCount;
+            let totalBeforeFin = baseCols.length + trailingLaunchColsCount;
+
+            let finCellsHtml = '';
+            if (self.mostrarFinanceiro)
+            {
+                let tg = totaisFinGrupos[String(it.no_id)] || { previsto_liberado: 0, valor_orcado: 0 };
+                finCellsHtml =
+                    UI.td(
+                        UI.span('lanc-grp-prev-liberado producao-tabular producao-sensitive fw-bold', AppApi.formatMoeda(tg.previsto_liberado), { 'data-group-id': String(it.no_id) }),
+                        'lanc-col-fin text-end'
+                    ) +
+                    UI.td(
+                        UI.span('producao-tabular producao-sensitive fw-bold', AppApi.formatMoeda(tg.valor_orcado)),
+                        'lanc-col-fin text-end'
+                    );
+            }
+
             if (idxCod >= 0 && idxNome > idxCod)
             {
                 let html = '';
@@ -949,9 +939,9 @@ class ProducaoLancamentoView extends View
                 {
                     html += UI.td('', baseCols[i].key === 'codigo_composicao' ? 'lanc-col-comp' : '');
                 }
-                let spanRest = totalTableCols - idxNome;
+                let spanRest = totalBeforeFin - idxNome;
                 html += UI.td(AppApi.esc(it.nome || ''), 'fw-bold text-uppercase', spanRest > 1 ? { colspan: String(spanRest) } : {});
-                return html;
+                return html + finCellsHtml;
             }
             let cells = baseCols.map(function(c)
             {
@@ -959,10 +949,12 @@ class ProducaoLancamentoView extends View
                 if (c.key === 'nome') { return UI.td(AppApi.esc(it.nome || ''), 'fw-bold text-uppercase'); }
                 return UI.td('');
             }).join('');
-            return cells + (trailingColsCount > 0 ? UI.td('', '', trailingColsCount > 1 ? { colspan: String(trailingColsCount) } : {}) : '');
+            let trailingBlank = trailingLaunchColsCount > 0 ? UI.td('', '', trailingLaunchColsCount > 1 ? { colspan: String(trailingLaunchColsCount) } : {}) : '';
+            return cells + trailingBlank + finCellsHtml;
         };
 
-        let buildBaseCell = function(col, it, est, navPrefix)
+        // Todas as colunas base da Grade são SOMENTE LEITURA no Lançamento (editáveis exclusivamente no Cadastro de Grade)
+        let buildBaseCell = function(col, it, est)
         {
             let k = col.key;
             if (k === 'codigo') { return UI.td(AppApi.esc(it.codigo || ''), 'lanc-col-item'); }
@@ -971,62 +963,64 @@ class ProducaoLancamentoView extends View
             if (k === 'unidade') { return UI.td(AppApi.esc(it.unidade || ''), 'lanc-col-und text-center'); }
             if (k === 'quantidade_total')
             {
-                return UI.td(UI.element('input', {
-                    type: 'number', step: '0.01', min: '0',
-                    class: 'lanc-sheet-input lanc-in-qtd-total',
-                    'data-no-id': String(it.no_id), 'data-col-nav': navPrefix + 'qtd_total',
-                    value: est.quantidade_total.toFixed(2)
-                }), 'lanc-col-num');
+                return UI.td(UI.span('producao-tabular', self.formatQty(est.quantidade_total)), 'lanc-col-num text-end');
             }
             if (k === 'quantidade_revisada')
             {
-                return UI.td(UI.element('input', {
-                    type: 'number', step: '0.01', min: '0',
-                    class: 'lanc-sheet-input lanc-in-qtd-revisada',
-                    'data-no-id': String(it.no_id), 'data-col-nav': navPrefix + 'qtd_rev',
-                    placeholder: '—',
-                    value: est.quantidade_revisada !== null ? est.quantidade_revisada.toFixed(2) : ''
-                }), 'lanc-col-num');
+                let txtRev = est.quantidade_revisada !== null ? self.formatQty(est.quantidade_revisada) : '—';
+                return UI.td(UI.span('producao-tabular' + (est.quantidade_revisada !== null ? ' fw-semibold' : ' text-muted'), txtRev), 'lanc-col-num text-end');
             }
             if (k === 'qtd_por_apto_prev')
             {
-                return UI.td(UI.span('lanc-cell-prev producao-tabular', self.formatQty(est.qtd_por_apto_prev)), 'lanc-col-num text-end');
+                return UI.td(UI.span('lanc-cell-prev producao-tabular text-muted', self.formatQty(est.qtd_por_apto_prev)), 'lanc-col-num text-end');
             }
             if (k === 'qtd_por_apto_real')
             {
-                return UI.td(UI.element('input', {
-                    type: 'number', step: '0.01', min: '0',
-                    class: 'lanc-sheet-input lanc-in-real',
-                    'data-no-id': String(it.no_id), 'data-col-nav': navPrefix + 'real',
-                    value: est.qtd_por_apto_real.toFixed(2)
-                }), 'lanc-col-num lanc-col-real');
+                return UI.td(UI.span('producao-tabular fw-semibold', self.formatQty(est.qtd_por_apto_real)), 'lanc-col-num lanc-col-real text-end');
             }
             if (k === 'qtd_divisao')
             {
-                return UI.td(UI.element('input', {
-                    type: 'number', step: '0.01', min: '0.01',
-                    class: 'lanc-sheet-input lanc-in-divisao',
-                    'data-no-id': String(it.no_id), 'data-col-nav': navPrefix + 'divisao',
-                    value: est.qtd_divisao.toFixed(2)
-                }), 'lanc-col-num');
+                return UI.td(UI.span('producao-tabular', self.formatQty(est.qtd_divisao)), 'lanc-col-num text-end');
             }
 
-            // Coluna personalizada criada na Grade
+            // Coluna personalizada criada na Grade (exibição somente leitura formatada)
             let rawVal = (est.dados_extras && est.dados_extras[k] !== undefined && est.dados_extras[k] !== null) ? est.dados_extras[k] : '';
-            let isNum = col.type === 'number' || col.type === 'currency' || col.type === 'percent';
-            let dispVal = (isNum && rawVal !== '' && !isNaN(Number(rawVal))) ? Number(rawVal).toFixed(2) : String(rawVal);
-            let attrs = {
-                type: isNum ? 'number' : 'text',
-                class: 'lanc-sheet-input lanc-in-extra' + (isNum ? '' : ' lanc-sheet-input-text'),
-                'data-no-id': String(it.no_id),
-                'data-extra-key': k,
-                'data-col-type': col.type || 'text',
-                'data-col-nav': navPrefix + 'extra_' + k,
-                placeholder: isNum ? '0,00' : '—',
-                value: dispVal
-            };
-            if (isNum) { attrs.step = '0.01'; }
-            return UI.td(UI.element('input', attrs), isNum ? 'lanc-col-num' : 'lanc-col-extra-text');
+            if (rawVal === '')
+            {
+                return UI.td(UI.span('text-muted', '—'), col.type === 'text' ? 'lanc-col-extra-text' : 'lanc-col-num text-end');
+            }
+            if (col.type === 'currency' && !isNaN(Number(rawVal)))
+            {
+                return UI.td(UI.span('producao-tabular producao-sensitive', AppApi.formatMoeda(Number(rawVal))), 'lanc-col-num text-end');
+            }
+            if (col.type === 'percent' && !isNaN(Number(rawVal)))
+            {
+                return UI.td(UI.span('producao-tabular', self.formatQty(Number(rawVal)) + '%'), 'lanc-col-num text-end');
+            }
+            if (col.type === 'number' && !isNaN(Number(rawVal)))
+            {
+                return UI.td(UI.span('producao-tabular', self.formatQty(Number(rawVal))), 'lanc-col-num text-end');
+            }
+            return UI.td(AppApi.esc(String(rawVal)), 'lanc-col-extra-text');
+        };
+
+        let buildFinLeafCells = function(it, est)
+        {
+            if (!self.mostrarFinanceiro) { return ''; }
+            let hintMes = (est.valor_mes > 0 && Number(it.acumulado_anterior || 0) > 0)
+                ? UI.span('lanc-bloco-ant-hint producao-sensitive', '+ ' + AppApi.formatMoeda(est.valor_mes) + ' mês')
+                : '';
+            return UI.td(
+                UI.span(
+                    'lanc-cell-prev-liberado producao-tabular producao-sensitive fw-bold' + (est.previsto_liberado > 0 ? ' text-success' : ''),
+                    AppApi.formatMoeda(est.previsto_liberado)
+                ) + hintMes,
+                'lanc-col-fin text-end'
+            ) +
+            UI.td(
+                UI.span('producao-tabular producao-sensitive fw-semibold', AppApi.formatMoeda(est.valor_orcado)),
+                'lanc-col-fin text-end'
+            );
         };
 
         // Helper para tabela de HABITAÇÃO (colunas da Grade + BLOCOS / TOTAL APTOS / PRODUÇÃO ACUMULADA)
@@ -1062,7 +1056,11 @@ class ProducaoLancamentoView extends View
             row1 +=
                 UI.th('BLOCOS', 'text-center lanc-th-group', { colspan: String(self.blocos.length) }) +
                 UI.th('TOTAL APTOS', 'text-end', { rowspan: '2' }) +
-                UI.th('PRODUÇÃO ACUMULADA', 'text-end', { rowspan: '2' });
+                UI.th('PRODUÇÃO ACUMULADA', 'text-end', { rowspan: '2' }) +
+                (self.mostrarFinanceiro
+                    ? UI.th('PREVISTO LIBERADO (R$)', 'text-end lanc-th-fin', { rowspan: '2' }) +
+                      UI.th('ORÇADO TOTAL (R$)', 'text-end lanc-th-fin', { rowspan: '2' })
+                    : '');
             row2 += blocosSubTh;
 
             let theadHtml = UI.thead(UI.tr(row1) + UI.tr(row2));
@@ -1078,7 +1076,7 @@ class ProducaoLancamentoView extends View
                 let est = self.getEstadoLinha(it);
                 let isDirty = !!self.alteracoes[String(it.no_id)];
 
-                let baseHtml = baseCols.map(function(c) { return buildBaseCell(c, it, est, 'hab_'); }).join('');
+                let baseHtml = baseCols.map(function(c) { return buildBaseCell(c, it, est); }).join('');
 
                 let blocosCells = self.blocos.map(function(b)
                 {
@@ -1100,7 +1098,8 @@ class ProducaoLancamentoView extends View
                     baseHtml +
                     blocosCells +
                     UI.td(UI.span('lanc-cell-total-aptos producao-tabular fw-semibold', self.formatQty(est.total_aptos_acum)), 'lanc-col-num text-end') +
-                    UI.td(UI.span('lanc-cell-prod-acum producao-tabular fw-bold', self.formatQty(est.producao_qtd_acum), { title: titleAcum }), 'lanc-col-num text-end'),
+                    UI.td(UI.span('lanc-cell-prod-acum producao-tabular fw-bold', self.formatQty(est.producao_qtd_acum), { title: titleAcum }), 'lanc-col-num text-end') +
+                    buildFinLeafCells(it, est),
                     'lanc-sheet-task-row' + (isDirty ? ' lanc-row-dirty' : '')
                 );
             }).join('');
@@ -1125,7 +1124,11 @@ class ProducaoLancamentoView extends View
                     baseTh +
                     UI.th('PRODUÇÃO MENSAL', 'text-end') +
                     UI.th('PROD ACUMULADO ATUAL', 'text-end') +
-                    UI.th('PERCENTUAL PRODUZIDO', 'text-end')
+                    UI.th('PERCENTUAL PRODUZIDO', 'text-end') +
+                    (self.mostrarFinanceiro
+                        ? UI.th('PREVISTO LIBERADO (R$)', 'text-end lanc-th-fin') +
+                          UI.th('ORÇADO TOTAL (R$)', 'text-end lanc-th-fin')
+                        : '')
                 )
             );
 
@@ -1140,7 +1143,7 @@ class ProducaoLancamentoView extends View
                 let est = self.getEstadoLinha(it);
                 let isDirty = !!self.alteracoes[String(it.no_id)];
 
-                let baseHtml = baseCols.map(function(c) { return buildBaseCell(c, it, est, 'inf_'); }).join('');
+                let baseHtml = baseCols.map(function(c) { return buildBaseCell(c, it, est); }).join('');
 
                 let vAntQtd = Number(it.producao_qtd_anterior || 0);
                 let inputProdMes = UI.element('input', {
@@ -1157,7 +1160,8 @@ class ProducaoLancamentoView extends View
                     baseHtml +
                     UI.td(inputProdMes + hintAnt, 'lanc-col-num') +
                     UI.td(UI.span('lanc-cell-prod-acum producao-tabular fw-semibold', self.formatQty(est.producao_qtd_acum), { title: titleAcum }), 'lanc-col-num text-end') +
-                    UI.td(UI.span('lanc-cell-pct-prod producao-tabular fw-bold', self.formatQty(est.percentual_produzido) + '%'), 'lanc-col-num text-end'),
+                    UI.td(UI.span('lanc-cell-pct-prod producao-tabular fw-bold', self.formatQty(est.percentual_produzido) + '%'), 'lanc-col-num text-end') +
+                    buildFinLeafCells(it, est),
                     'lanc-sheet-task-row' + (isDirty ? ' lanc-row-dirty' : '')
                 );
             }).join('');
@@ -1236,11 +1240,6 @@ class ProducaoLancamentoView extends View
             let est = orig ? self.getEstadoLinha(orig) : null;
             let rowPayload = {
                 no_id: Number(alt.no_id),
-                quantidade_total: est ? est.quantidade_total : Number(alt.quantidade_total || 0),
-                quantidade_revisada: est ? est.quantidade_revisada : (alt.quantidade_revisada !== undefined ? alt.quantidade_revisada : null),
-                qtd_divisao: est ? est.qtd_divisao : Number(alt.qtd_divisao || 1),
-                qtd_por_apto_real: est ? est.qtd_por_apto_real : Number(alt.qtd_por_apto_real || 0),
-                dados_extras: est ? (est.dados_extras || {}) : (alt.dados_extras || {}),
                 observacoes: alt.observacoes || ''
             };
             if (orig && orig.categoria === 'infra')

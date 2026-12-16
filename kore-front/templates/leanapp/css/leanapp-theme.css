@@ -2009,6 +2009,20 @@ select.form-select::picker-icon,
     white-space: nowrap;
 }
 
+.lanc-col-fin
+{
+    min-width: 122px;
+    white-space: nowrap;
+    background-color: rgba(22, 101, 52, 0.03);
+}
+
+.lanc-sheet-table thead th.lanc-th-fin
+{
+    background-color: #D8E8DF !important;
+    color: #14532D !important;
+    min-width: 122px;
+}
+
 .lanc-col-real
 {
     position: relative;

@@ -1320,21 +1320,48 @@ class AppDemoStore
                 {
                     let idx = db.producao_grade_itens.findIndex(function(x) { return Number(x.id) === Number(it.id) && Number(x.grade_id) === gid; });
                     if (idx < 0) { return; }
+                    let antes = db.producao_grade_itens[idx];
                     let q = Math.max(0, Number(it.quantidade_total || 0));
                     let d = Math.max(0.0001, Number(it.qtd_divisao || 1));
                     let rev = (it.quantidade_revisada !== undefined && it.quantidade_revisada !== null && it.quantidade_revisada !== '' && Number(it.quantidade_revisada) > 0) ? Number(it.quantidade_revisada) : null;
-                    db.producao_grade_itens[idx] = Object.assign({}, db.producao_grade_itens[idx], {
+                    let atualizado = Object.assign({}, antes, {
                         codigo: String(it.codigo || '').trim(),
                         codigo_composicao: String(it.codigo_composicao || '').trim(),
-                        nome: String(it.nome || db.producao_grade_itens[idx].nome).trim(),
+                        nome: String(it.nome || antes.nome).trim(),
                         unidade: String(it.unidade || '').trim().toUpperCase(),
                         quantidade_total: q,
                         quantidade_revisada: rev,
                         qtd_divisao: d,
                         qtd_por_apto_real: it.qtd_por_apto_real !== undefined ? Number(it.qtd_por_apto_real) : Math.round((q / d) * 10000) / 10000,
                         valor_orcado: Math.max(0, Number(it.valor_orcado || 0)),
-                        dados_extras: (it.dados_extras && typeof it.dados_extras === 'object') ? it.dados_extras : (db.producao_grade_itens[idx].dados_extras || {})
+                        dados_extras: (it.dados_extras && typeof it.dados_extras === 'object') ? it.dados_extras : (antes.dados_extras || {})
                     });
+                    db.producao_grade_itens[idx] = atualizado;
+
+                    // Propaga alteração da base da Grade para obras vinculadas sem perder lançamentos
+                    let obrasVincIds = (db.obras || []).filter(function(o) { return Number(o.grade_id) === gid; }).map(function(o) { return Number(o.id); });
+                    if (obrasVincIds.length)
+                    {
+                        (db.producao_nos || []).forEach(function(n)
+                        {
+                            if (obrasVincIds.indexOf(Number(n.obra_id)) === -1 || n.categoria !== antes.categoria) { return; }
+                            let matchCod = antes.codigo && n.codigo === antes.codigo;
+                            let matchNome = !antes.codigo && n.nome === antes.nome;
+                            if (matchCod || matchNome)
+                            {
+                                n.codigo = atualizado.codigo;
+                                n.codigo_composicao = atualizado.codigo_composicao;
+                                n.nome = atualizado.nome;
+                                n.unidade = atualizado.unidade;
+                                n.quantidade_total = atualizado.quantidade_total;
+                                n.quantidade_revisada = atualizado.quantidade_revisada;
+                                n.qtd_divisao = atualizado.qtd_divisao;
+                                n.qtd_por_apto_real = atualizado.qtd_por_apto_real;
+                                n.valor_orcado = atualizado.valor_orcado;
+                                n.dados_extras = Object.assign({}, atualizado.dados_extras);
+                            }
+                        });
+                    }
                     salvos++;
                 });
                 AppDemoStore.saveDb(db);
