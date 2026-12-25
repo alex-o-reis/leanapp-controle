@@ -44,7 +44,6 @@ class DashboardView extends View
         );
 
         let filtersHtml =
-            r.nativeSelect('dash-filtro-base', '', [{ value: '', text: 'Todas as bases' }], false, 'form-select-sm w-auto') +
             r.nativeSelect('dash-filtro-obra', '', [{ value: '', text: 'Todas as obras' }], false, 'form-select-sm w-auto') +
             r.nativeSelect('dash-filtro-comp', '', [{ value: '', text: 'Acumulado Atual' }], false, 'form-select-sm w-auto') +
             r.nativeSelect('dash-filtro-cat', '', [
@@ -114,13 +113,6 @@ class DashboardView extends View
             $btn.toggleClass('btn-navy', next).toggleClass('btn-outline-secondary', !next);
             $btn.find('i.bi').toggleClass('bi-eye', next).toggleClass('bi-eye-slash', !next);
             jQuery('#label-dash-privacidade').text(next ? 'Mostrar valores' : 'Ocultar valores');
-        });
-
-        jQuery(document).on('change.dashboardView', '#dash-filtro-base', function()
-        {
-            self.filtroBaseId = String(jQuery(this).val() || '');
-            self.filtroObraId = '';
-            self.loadData();
         });
 
         jQuery(document).on('change.dashboardView', '#dash-filtro-obra', function()
@@ -197,31 +189,16 @@ class DashboardView extends View
 
     popularFiltros()
     {
-        let bases = Array.isArray(this.dados.por_base) ? this.dados.por_base : [];
         let obras = Array.isArray(this.dados.obras) ? this.dados.obras : [];
         let comps = Array.isArray(this.dados.competencias) ? this.dados.competencias : [];
         let self = this;
 
-        let baseOpts = [UI.element('option', { value: '' }, 'Todas as bases')];
-        bases.forEach(function(b)
-        {
-            let attrs = { value: String(b.id) };
-            if (String(self.filtroBaseId) === String(b.id)) { attrs.selected = 'selected'; }
-            baseOpts.push(UI.element('option', attrs, AppApi.esc(b.codigo + ' · ' + b.nome)));
-        });
-        jQuery('#dash-filtro-base').html(baseOpts.join(''));
-
-        let obrasFiltradas = obras.filter(function(o)
-        {
-            return !self.filtroBaseId || String(o.base_id) === String(self.filtroBaseId);
-        });
-        let obraOpts = [UI.element('option', { value: '' }, 'Todas as obras (' + obrasFiltradas.length + ')')];
-        obrasFiltradas.forEach(function(o)
+        let obraOpts = [UI.element('option', { value: '' }, 'Todas as obras (' + obras.length + ')')];
+        obras.forEach(function(o)
         {
             let attrs = { value: String(o.id) };
             if (String(self.filtroObraId) === String(o.id)) { attrs.selected = 'selected'; }
-            let lbl = (o.base_codigo ? '[' + o.base_codigo + '] ' : '') + o.nome;
-            obraOpts.push(UI.element('option', attrs, AppApi.esc(lbl)));
+            obraOpts.push(UI.element('option', attrs, AppApi.esc(o.nome)));
         });
         jQuery('#dash-filtro-obra').html(obraOpts.join(''));
 
@@ -239,24 +216,7 @@ class DashboardView extends View
     atualizarTopbarBase()
     {
         let bases = Array.isArray(this.dados.por_base) ? this.dados.por_base : [];
-        let obras = Array.isArray(this.dados.obras) ? this.dados.obras : [];
-        let codigo = 'CONTROLE';
-
-        if (this.filtroObraId)
-        {
-            let ob = obras.find(function(o) { return String(o.id) === String(this.filtroObraId); }.bind(this));
-            if (ob && ob.base_codigo) { codigo = ob.base_codigo; }
-        }
-        else if (this.filtroBaseId)
-        {
-            let ba = bases.find(function(b) { return String(b.id) === String(this.filtroBaseId); }.bind(this));
-            if (ba && ba.codigo) { codigo = ba.codigo; }
-        }
-        else if (bases.length)
-        {
-            codigo = bases.map(function(b) { return b.codigo; }).slice(0, 2).join(' · ');
-        }
-
+        let codigo = (bases.length && bases[0].codigo) ? bases[0].codigo : 'MC3';
         jQuery('#leanapp-topbar-base').text(codigo);
     }
 

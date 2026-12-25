@@ -4,7 +4,7 @@ require_once __DIR__ . '/../../kore/Seeder.php';
 require_once __DIR__ . '/../../kore/Model.php';
 
 /**
- * DatabaseSeeder — Popula usuário admin, Bases (MC3, IGN) e Obras iniciais do LeanApp Controle.
+ * DatabaseSeeder — Popula usuário admin, Base da empresa (MC3) e Obras iniciais do App Lean — Módulo Controle.
  */
 class DatabaseSeeder extends Seeder
 {
@@ -51,13 +51,13 @@ class DatabaseSeeder extends Seeder
     }
 
     /**
-     * Popula as bases iniciais (MC3 e IGN) e as obras de referência.
+     * Popula a base da empresa (MC3) e as obras de referência.
+     * No App Lean cada empresa opera em sua própria base isolada.
      */
     private function seedBasesEObras(): void
     {
         $bases = [
-            ['codigo' => 'MC3', 'nome' => 'Base MC3'],
-            ['codigo' => 'IGN', 'nome' => 'Base IGN']
+            ['codigo' => 'MC3', 'nome' => 'Base MC3']
         ];
 
         $baseIds = [];
@@ -81,8 +81,7 @@ class DatabaseSeeder extends Seeder
         $obras = [
             ['base' => 'MC3', 'nome' => 'Morada do Sol', 'coordenador' => 'Carlos Alexandre Azevedo Genovez', 'gerente' => 'Gerente Morada do Sol'],
             ['base' => 'MC3', 'nome' => 'Parque Pontal', 'coordenador' => 'Carlos Alexandre Azevedo Genovez', 'gerente' => 'Gerente Parque Pontal'],
-            ['base' => 'MC3', 'nome' => 'Unik Imigrantes', 'coordenador' => 'Carlos Alexandre Azevedo Genovez', 'gerente' => 'Gerente Unik Imigrantes'],
-            ['base' => 'IGN', 'nome' => 'Lumy Brick', 'coordenador' => 'Coordenação IGN', 'gerente' => 'Gerente Lumy Brick']
+            ['base' => 'MC3', 'nome' => 'Unik Imigrantes', 'coordenador' => 'Carlos Alexandre Azevedo Genovez', 'gerente' => 'Gerente Unik Imigrantes']
         ];
 
         foreach ($obras as $o)

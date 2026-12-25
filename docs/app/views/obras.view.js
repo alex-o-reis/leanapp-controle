@@ -326,12 +326,23 @@ class ObrasView extends View
         this.obras = obras || [];
 
         let filtroAtual = jQuery('#obras-filtro-base').val() || '';
-        let $fb = jQuery('#obras-filtro-base').empty().append(jQuery('<option>', { value: '', text: 'Bases' }));
+        let $fb = jQuery('#obras-filtro-base').empty().append(jQuery('<option>', { value: '', text: 'Todas as bases' }));
         this.bases.forEach(function(b)
         {
             $fb.append(jQuery('<option>', { value: b.id, text: b.codigo }));
         });
-        $fb.val(filtroAtual);
+        if (this.bases.length <= 1)
+        {
+            $fb.val('').hide();
+            if (this.bases.length === 1 && this.bases[0].codigo)
+            {
+                jQuery('#leanapp-topbar-base').text(this.bases[0].codigo);
+            }
+        }
+        else
+        {
+            $fb.show().val(filtroAtual);
+        }
 
         this.renderTabelaBases();
         this.renderTabelaObras();

@@ -946,11 +946,12 @@ class ProducaoView extends View
                 return;
             }
 
-            let optionsHtml = this.obras.map(function(o)
-            {
-                let label = (o.base_codigo ? '[' + o.base_codigo + '] ' : '') + o.nome;
-                return UI.element('option', { value: String(o.id) }, AppApi.esc(label));
-            }).join('');
+        let multiBase = new Set(this.obras.map(function(o) { return String(o.base_codigo || ''); })).size > 1;
+        let optionsHtml = this.obras.map(function(o)
+        {
+            let label = (multiBase && o.base_codigo ? '[' + o.base_codigo + '] ' : '') + o.nome;
+            return UI.element('option', { value: String(o.id) }, AppApi.esc(label));
+        }).join('');
 
             jQuery('#producao-obra-select').html(optionsHtml);
 

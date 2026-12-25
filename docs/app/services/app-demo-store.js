@@ -285,6 +285,36 @@ class AppDemoStore
                         parsed.tipos_empreendimento = AppDemoStore.buildDefaultTiposEmpreendimento();
                         dirty = true;
                     }
+                    // Isolamento por empresa: este ambiente Demo opera exclusivamente na Base MC3
+                    let basesNaoMc3 = parsed.bases.filter(function(b)
+                    {
+                        return String(b.codigo || '').trim().toUpperCase() !== 'MC3';
+                    });
+                    if (basesNaoMc3.length > 0)
+                    {
+                        let mc3 = parsed.bases.find(function(b)
+                        {
+                            return String(b.codigo || '').trim().toUpperCase() === 'MC3';
+                        });
+                        if (!mc3)
+                        {
+                            mc3 = { id: 1, codigo: 'MC3', nome: 'Base MC3', logo_path: 'templates/leanapp/img/bases/logo-mc3.svg', ativo: 1 };
+                        }
+                        let mc3Id = Number(mc3.id);
+                        let obrasRemovidasIds = {};
+                        parsed.obras.forEach(function(o)
+                        {
+                            if (Number(o.base_id) !== mc3Id)
+                            {
+                                obrasRemovidasIds[Number(o.id)] = true;
+                            }
+                        });
+                        parsed.bases = [mc3];
+                        parsed.obras = parsed.obras.filter(function(o) { return Number(o.base_id) === mc3Id; });
+                        parsed.producao_nos = (parsed.producao_nos || []).filter(function(n) { return !obrasRemovidasIds[Number(n.obra_id)]; });
+                        parsed.producao_lancamentos = (parsed.producao_lancamentos || []).filter(function(l) { return !obrasRemovidasIds[Number(l.obra_id)]; });
+                        dirty = true;
+                    }
                     if (dirty)
                     {
                         AppDemoStore.saveDb(parsed);
@@ -295,12 +325,11 @@ class AppDemoStore
             catch (e) {}
         }
 
-        let seq = { bases: 3, obras: 5, producao_nos: 1, producao_lancamentos: 1, producao_grades: 1, producao_grade_itens: 1, tipos_empreendimento: 7 };
+        let seq = { bases: 2, obras: 4, producao_nos: 1, producao_lancamentos: 1, producao_grades: 1, producao_grade_itens: 1, tipos_empreendimento: 7 };
         let obras = [
             { id: 1, base_id: 1, nome: 'Morada do Sol', coordenador: 'Carlos Alexandre Azevedo Genovez', gerente: 'Gerente Morada do Sol', meta_percentual: 95, ativo: 1 },
             { id: 2, base_id: 1, nome: 'Parque Pontal', coordenador: 'Carlos Alexandre Azevedo Genovez', gerente: 'Gerente Parque Pontal', meta_percentual: 95, ativo: 1 },
-            { id: 3, base_id: 1, nome: 'Unik Imigrantes', coordenador: 'Carlos Alexandre Azevedo Genovez', gerente: 'Gerente Unik Imigrantes', meta_percentual: 95, ativo: 1 },
-            { id: 4, base_id: 2, nome: 'Lumy Brick', coordenador: 'Coordenação IGN', gerente: 'Gerente Lumy Brick', meta_percentual: 95, ativo: 1 }
+            { id: 3, base_id: 1, nome: 'Unik Imigrantes', coordenador: 'Carlos Alexandre Azevedo Genovez', gerente: 'Gerente Unik Imigrantes', meta_percentual: 95, ativo: 1 }
         ];
 
         let producaoNos = [];
@@ -314,8 +343,7 @@ class AppDemoStore
         let db = {
             seq: seq,
             bases: [
-                { id: 1, codigo: 'MC3', nome: 'Base MC3', logo_path: 'templates/leanapp/img/bases/logo-mc3.svg', ativo: 1 },
-                { id: 2, codigo: 'IGN', nome: 'Base IGN', logo_path: 'templates/leanapp/img/bases/logo-ign.svg', ativo: 1 }
+                { id: 1, codigo: 'MC3', nome: 'Base MC3', logo_path: 'templates/leanapp/img/bases/logo-mc3.svg', ativo: 1 }
             ],
             obras: obras,
             producao_nos: producaoNos,
