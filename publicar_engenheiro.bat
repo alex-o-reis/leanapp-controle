@@ -17,6 +17,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "Copy-Item 'kore-front\app\services\*.js' 'docs\app\services\' -Force;" ^
     "Copy-Item 'kore-front\app\controllers\*.js' 'docs\app\controllers\' -Force;" ^
     "Copy-Item 'kore-front\app\views\*.js' 'docs\app\views\' -Force;" ^
+    "Copy-Item 'kore-front\templates\leanapp\template.html' 'docs\templates\leanapp\template.html' -Force;" ^
     "Copy-Item 'kore-front\templates\leanapp\css\leanapp-theme.css' 'docs\templates\leanapp\css\leanapp-theme.css' -Force;" ^
     "Copy-Item 'kore-front\templates\leanapp\css\tokens.css' 'docs\templates\leanapp\css\tokens.css' -Force;" ^
     "$changes = git status --porcelain;" ^

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LeanApp Controle — Controle de Obras (Demo)</title>
+    <title>App Lean — Módulo Controle (Demo)</title>
     <link rel="icon" type="image/svg+xml" href="templates/leanapp/img/favicon.svg">
 
     <!-- Bootstrap 5.3, Bootstrap Icons & DataTables -->
@@ -82,7 +82,14 @@
 
                 jQuery(document).on('click', '#leanapp-toggle-sidebar', function()
                 {
-                    jQuery('#leanapp-sidebar').toggleClass('sidebar-open');
+                    if (window.innerWidth >= 992)
+                    {
+                        jQuery('.leanapp-wrapper').toggleClass('sidebar-collapsed');
+                    }
+                    else
+                    {
+                        jQuery('#leanapp-sidebar').toggleClass('sidebar-open');
+                    }
                 });
 
                 jQuery(document).on('click', '#leanapp-sidebar .kore-menu-container a', function()

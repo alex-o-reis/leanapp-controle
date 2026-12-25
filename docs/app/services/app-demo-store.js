@@ -403,6 +403,15 @@ class AppDemoStore
 
         if (resource === 'dashboard' && m === 'GET')
         {
+            let baseIdFiltro = Number((data && data.base_id) || 0);
+            let obraIdFiltro = Number((data && data.obra_id) || 0);
+            let compFiltro = String((data && data.competencia) || '').trim();
+            let catFiltro = String((data && data.categoria) || 'todas').toLowerCase();
+            if (catFiltro !== 'habitacao' && catFiltro !== 'infra')
+            {
+                catFiltro = 'todas';
+            }
+
             let basesAtivas = db.bases.filter(function(b) { return Number(b.ativo) === 1; }).length;
             let obrasAtivas = db.obras.filter(function(o) { return Number(o.ativo) === 1; }).length;
 
@@ -415,13 +424,261 @@ class AppDemoStore
                 });
             });
 
-            let obras = db.obras.map(function(o)
+            let todasObras = db.obras.map(function(o)
             {
                 let base = db.bases.find(function(b) { return Number(b.id) === Number(o.base_id); });
                 return Object.assign({}, o, {
                     base_codigo: base ? base.codigo : '',
                     base_nome: base ? base.nome : ''
                 });
+            });
+
+            let obrasFiltradas = todasObras.filter(function(o)
+            {
+                if (baseIdFiltro > 0 && Number(o.base_id) !== baseIdFiltro) { return false; }
+                if (obraIdFiltro > 0 && Number(o.id) !== obraIdFiltro) { return false; }
+                return true;
+            });
+
+            let obraIdsSet = {};
+            let obrasMap = {};
+            let porObraMap = {};
+            obrasFiltradas.forEach(function(o)
+            {
+                let oid = Number(o.id);
+                obraIdsSet[oid] = true;
+                obrasMap[oid] = o;
+                porObraMap[oid] = {
+                    id: oid,
+                    base_id: Number(o.base_id),
+                    base_codigo: o.base_codigo || '',
+                    base_nome: o.base_nome || '',
+                    nome: o.nome,
+                    coordenador: o.coordenador || '',
+                    gerente: o.gerente || '',
+                    ativo: Number(o.ativo !== undefined ? o.ativo : 1),
+                    frentes: 0,
+                    tarefas: 0,
+                    concluidas: 0,
+                    orcado: 0,
+                    medido: 0,
+                    mes: 0,
+                    percentual: 0,
+                    hab_orcado: 0,
+                    hab_medido: 0,
+                    inf_orcado: 0,
+                    inf_medido: 0
+                };
+            });
+
+            let lancs = Array.isArray(db.producao_lancamentos) ? db.producao_lancamentos : [];
+            let compSet = {};
+            let obrasComLanc = {};
+            let lancByNo = {};
+            lancs.forEach(function(l)
+            {
+                let oid = Number(l.obra_id);
+                if (!obraIdsSet[oid]) { return; }
+                if (l.competencia) { compSet[l.competencia] = true; }
+                obrasComLanc[oid] = true;
+                if (compFiltro && /^\d{4}-\d{2}$/.test(compFiltro))
+                {
+                    let nid = Number(l.no_id);
+                    if (!lancByNo[nid]) { lancByNo[nid] = { acum: 0, mes: 0 }; }
+                    if (String(l.competencia) <= compFiltro) { lancByNo[nid].acum += Number(l.valor_mes || 0); }
+                    if (String(l.competencia) === compFiltro) { lancByNo[nid].mes += Number(l.valor_mes || 0); }
+                }
+            });
+            let competencias = Object.keys(compSet).sort().reverse();
+
+            let nos = (db.producao_nos || []).filter(function(n) { return !!obraIdsSet[Number(n.obra_id)]; });
+            let nosById = {};
+            let parentIds = {};
+            nos.forEach(function(n)
+            {
+                nosById[Number(n.id)] = n;
+                if (n.parent_id !== null && Number(n.parent_id) > 0)
+                {
+                    parentIds[Number(n.parent_id)] = true;
+                }
+            });
+
+            let producaoResumo = {
+                valor_orcado: 0,
+                valor_medido_acumulado: 0,
+                valor_medido_mes: 0,
+                percentual: 0,
+                total_frentes: 0,
+                total_tarefas: 0,
+                concluidas: 0,
+                em_andamento: 0,
+                atrasadas: 0,
+                nao_iniciadas: 0,
+                competencia_ativa: compFiltro
+            };
+            let porCategoria = {
+                habitacao: { orcado: 0, medido: 0, mes: 0, percentual: 0, frentes: 0, tarefas: 0 },
+                infra: { orcado: 0, medido: 0, mes: 0, percentual: 0, frentes: 0, tarefas: 0 }
+            };
+            let frentesMap = {};
+
+            nos.forEach(function(n)
+            {
+                let nid = Number(n.id);
+                let oid = Number(n.obra_id);
+                let cat = (n.categoria === 'infra') ? 'infra' : 'habitacao';
+                if (!producaoResumo.competencia_ativa && n.competencia)
+                {
+                    producaoResumo.competencia_ativa = String(n.competencia);
+                }
+                let isRaiz = (n.parent_id === null || n.parent_id === '' || Number(n.parent_id) === 0);
+                if (isRaiz)
+                {
+                    porCategoria[cat].frentes++;
+                    if (catFiltro === 'todas' || catFiltro === cat)
+                    {
+                        producaoResumo.total_frentes++;
+                        if (porObraMap[oid]) { porObraMap[oid].frentes++; }
+                        let obInfo = obrasMap[oid] || { nome: 'Obra', base_codigo: '' };
+                        frentesMap[nid] = {
+                            id: nid,
+                            obra_id: oid,
+                            obra_nome: obInfo.nome,
+                            base_codigo: obInfo.base_codigo || '',
+                            categoria: cat,
+                            codigo: n.codigo || '',
+                            nome: n.nome || '',
+                            orcado: 0,
+                            medido: 0,
+                            mes: 0,
+                            percentual: 0,
+                            tarefas: 0
+                        };
+                    }
+                }
+            });
+
+            nos.forEach(function(n)
+            {
+                let nid = Number(n.id);
+                if (parentIds[nid]) { return; }
+                let oid = Number(n.obra_id);
+                let cat = (n.categoria === 'infra') ? 'infra' : 'habitacao';
+                let orc = Math.max(0, Number(n.valor_orcado || 0));
+                let med = Math.max(0, Number(n.valor_medido_acumulado || 0));
+                let mes = Math.max(0, Number(n.valor_medido_mes || 0));
+                let st = String(n.status || 'nao_iniciado').toLowerCase();
+                let prog = Number(n.progresso || 0);
+
+                if (compFiltro && /^\d{4}-\d{2}$/.test(compFiltro) && obrasComLanc[oid])
+                {
+                    let info = lancByNo[nid] || { acum: 0, mes: 0 };
+                    med = Math.max(0, Number(info.acum || 0));
+                    mes = Math.max(0, Number(info.mes || 0));
+                    if (orc > 0)
+                    {
+                        prog = Math.round(Math.min(999.99, (med / orc) * 100) * 100) / 100;
+                        st = prog >= 99.95 ? 'concluido' : (med > 0 ? 'em_andamento' : 'nao_iniciado');
+                    }
+                }
+
+                let pctNo = orc > 0 ? (med / orc) * 100 : Math.max(0, Math.min(100, prog));
+
+                porCategoria[cat].orcado += orc;
+                porCategoria[cat].medido += med;
+                porCategoria[cat].mes += mes;
+                porCategoria[cat].tarefas++;
+
+                if (porObraMap[oid])
+                {
+                    if (cat === 'habitacao')
+                    {
+                        porObraMap[oid].hab_orcado += orc;
+                        porObraMap[oid].hab_medido += med;
+                    }
+                    else
+                    {
+                        porObraMap[oid].inf_orcado += orc;
+                        porObraMap[oid].inf_medido += med;
+                    }
+                }
+
+                if (catFiltro !== 'todas' && catFiltro !== cat) { return; }
+
+                producaoResumo.valor_orcado += orc;
+                producaoResumo.valor_medido_acumulado += med;
+                producaoResumo.valor_medido_mes += mes;
+                producaoResumo.total_tarefas++;
+
+                let isConcl = (st === 'concluido' || pctNo >= 99.95);
+                let isAtras = (!isConcl && st === 'atrasado');
+                let isAndam = (!isConcl && !isAtras && (st === 'em_andamento' || pctNo > 0));
+                if (isConcl) { producaoResumo.concluidas++; }
+                else if (isAtras) { producaoResumo.atrasadas++; }
+                else if (isAndam) { producaoResumo.em_andamento++; }
+                else { producaoResumo.nao_iniciadas++; }
+
+                if (porObraMap[oid])
+                {
+                    porObraMap[oid].orcado += orc;
+                    porObraMap[oid].medido += med;
+                    porObraMap[oid].mes += mes;
+                    porObraMap[oid].tarefas++;
+                    if (isConcl) { porObraMap[oid].concluidas++; }
+                }
+
+                let atual = n;
+                let guard = 0;
+                while (atual.parent_id && Number(atual.parent_id) > 0 && guard < 25)
+                {
+                    let pai = nosById[Number(atual.parent_id)];
+                    if (!pai) { break; }
+                    atual = pai;
+                    guard++;
+                }
+                let raizId = Number(atual.id);
+                if (frentesMap[raizId])
+                {
+                    frentesMap[raizId].orcado += orc;
+                    frentesMap[raizId].medido += med;
+                    frentesMap[raizId].mes += mes;
+                    frentesMap[raizId].tarefas++;
+                }
+            });
+
+            producaoResumo.percentual = producaoResumo.valor_orcado > 0
+                ? Math.round((producaoResumo.valor_medido_acumulado / producaoResumo.valor_orcado) * 10000) / 100
+                : 0;
+
+            ['habitacao', 'infra'].forEach(function(k)
+            {
+                porCategoria[k].percentual = porCategoria[k].orcado > 0
+                    ? Math.round((porCategoria[k].medido / porCategoria[k].orcado) * 10000) / 100
+                    : 0;
+            });
+
+            let porObra = Object.keys(porObraMap).map(function(k)
+            {
+                let ob = porObraMap[k];
+                ob.percentual = ob.orcado > 0 ? Math.round((ob.medido / ob.orcado) * 10000) / 100 : 0;
+                return ob;
+            }).sort(function(a, b)
+            {
+                if (b.medido !== a.medido) { return b.medido - a.medido; }
+                if (b.orcado !== a.orcado) { return b.orcado - a.orcado; }
+                return String(a.nome).localeCompare(String(b.nome));
+            });
+
+            let porFrente = Object.keys(frentesMap).map(function(k)
+            {
+                let fr = frentesMap[k];
+                fr.percentual = fr.orcado > 0 ? Math.round((fr.medido / fr.orcado) * 10000) / 100 : 0;
+                return fr;
+            }).sort(function(a, b)
+            {
+                if (b.medido !== a.medido) { return b.medido - a.medido; }
+                if (b.orcado !== a.orcado) { return b.orcado - a.orcado; }
+                return String(a.codigo).localeCompare(String(b.codigo));
             });
 
             return {
@@ -432,7 +689,12 @@ class AppDemoStore
                     obras_ativas: obrasAtivas
                 },
                 por_base: porBase,
-                obras: obras
+                obras: todasObras,
+                competencias: competencias,
+                producao_resumo: producaoResumo,
+                por_categoria: porCategoria,
+                por_obra: porObra,
+                por_frente: porFrente
             };
         }
 

@@ -90,16 +90,18 @@ class LeanAppRenderer extends BootstrapRenderer
     pageHeader(title = '', helpTooltip = '', actionsHtml = '')
     {
         let helpIcon = helpTooltip
-            ? this.element('i', {
-                class: 'bi bi-info-circle text-muted ms-2 fs-6',
+            ? this.element('button', {
+                type: 'button',
+                class: 'leanapp-help-pill',
                 title: helpTooltip,
-                style: 'cursor: help;'
-            })
+                'data-help-text': helpTooltip,
+                'aria-label': 'Ajuda da tela'
+            }, '?')
             : '';
 
         let left = this.div(
-            'd-flex align-items-center',
-            this.h2(title + helpIcon, 'leanapp-page-title mb-0')
+            'd-flex align-items-center flex-wrap gap-2',
+            this.h2(title, 'leanapp-page-title mb-0') + helpIcon
         );
 
         let right = actionsHtml
@@ -109,6 +111,36 @@ class LeanAppRenderer extends BootstrapRenderer
         return this.div(
             'leanapp-page-header d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3',
             left + right
+        );
+    }
+
+    /**
+     * Renderiza a barra de filtros horizontal em card branco no padrão final App Lean.
+     *
+     * @param {string} filtersHtml Controles de filtro (selects, segmentados, busca).
+     * @param {string} rightHtml Ações ou metadados opcionais alinhados à direita.
+     * @returns {string}
+     */
+    filterBar(filtersHtml = '', rightHtml = '')
+    {
+        let label = this.div(
+            'leanapp-filter-bar-label',
+            this.element('i', { class: 'bi bi-funnel' }) +
+            this.span('', 'Filtros:')
+        );
+
+        let left = this.div(
+            'd-flex align-items-center flex-wrap gap-2 flex-grow-1',
+            label + filtersHtml
+        );
+
+        let right = rightHtml
+            ? this.div('d-flex align-items-center flex-wrap gap-2', rightHtml)
+            : '';
+
+        return this.div(
+            'card leanapp-card leanapp-filter-bar mb-3 no-print',
+            this.div('card-body d-flex align-items-center justify-content-between flex-wrap gap-2 py-2 px-3', left + right)
         );
     }
 
@@ -274,4 +306,17 @@ class LeanAppRenderer extends BootstrapRenderer
 if (typeof UI !== 'undefined' && typeof UI.setRenderer === 'function')
 {
     UI.setRenderer(new LeanAppRenderer());
+}
+
+// Clique no ícone circular "?" do cabeçalho exibe a dica contextual via toast
+if (typeof jQuery !== 'undefined')
+{
+    jQuery(document).off('click.leanAppHelpPill').on('click.leanAppHelpPill', '.leanapp-help-pill', function()
+    {
+        let text = String(jQuery(this).attr('data-help-text') || jQuery(this).attr('title') || '').trim();
+        if (text && typeof AppApi !== 'undefined' && typeof AppApi.toast === 'function')
+        {
+            AppApi.toast(text, 'info');
+        }
+    });
 }

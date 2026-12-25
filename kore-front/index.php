@@ -7,7 +7,7 @@ $version = 'v=' . KORE_VERSION;
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LeanApp Controle — Controle de Obras</title>
+    <title>App Lean — Módulo Controle</title>
     <link rel="icon" type="image/svg+xml" href="templates/leanapp/img/favicon.svg">
 
     <!-- Bootstrap 5.3, Bootstrap Icons & DataTables -->
@@ -113,10 +113,17 @@ $version = 'v=' . KORE_VERSION;
             {
                 jQuery('.conteudo-principal').html(html);
 
-                // Toggle responsivo da sidebar em telas menores
+                // Toggle da sidebar (recolhe no desktop e abre/fecha no mobile)
                 jQuery(document).on('click', '#leanapp-toggle-sidebar', function()
                 {
-                    jQuery('#leanapp-sidebar').toggleClass('sidebar-open');
+                    if (window.innerWidth >= 992)
+                    {
+                        jQuery('.leanapp-wrapper').toggleClass('sidebar-collapsed');
+                    }
+                    else
+                    {
+                        jQuery('#leanapp-sidebar').toggleClass('sidebar-open');
+                    }
                 });
 
                 // Fecha sidebar mobile ao clicar em um item de menu

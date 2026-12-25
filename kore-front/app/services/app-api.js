@@ -372,7 +372,7 @@ class AppApi
      */
     static buildPrintHeader(opts = {})
     {
-        let eyebrow = opts.eyebrow || 'SISTEMA DE CONTROLE DE OBRAS · LEANAPP CONTROLE';
+        let eyebrow = opts.eyebrow || 'APP LEAN · MÓDULO CONTROLE';
         let title = opts.title || 'RELATÓRIO';
         let subtitle = opts.subtitle || '';
         let baseObj = opts.base || null;
@@ -424,7 +424,7 @@ class AppApi
         let hoje = AppApi.formatDate(AppApi.todayIso());
         return UI.div(
             'print-only leanapp-print-footer',
-            UI.span('', 'LeanApp Controle · Relatório Gerencial' + (codigoDoc ? ' · ' + AppApi.esc(codigoDoc) : '')) +
+            UI.span('', 'App Lean — Módulo Controle · Relatório Gerencial' + (codigoDoc ? ' · ' + AppApi.esc(codigoDoc) : '')) +
             UI.span('', 'Emitido em ' + hoje)
         );
     }

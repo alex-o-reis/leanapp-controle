@@ -369,7 +369,7 @@ class ProducaoLancadaView extends View
         let obra = this.getObraAtual();
         let k = (this.resumo && this.resumo.kpis) ? this.resumo.kpis : {};
         jQuery('#lancada-print-header').html(AppApi.buildPrintHeader({
-            eyebrow: 'LEANAPP CONTROLE · MONITORAMENTO MENSAL DE PRODUÇÃO',
+            eyebrow: 'APP LEAN · MÓDULO CONTROLE — MONITORAMENTO MENSAL DE PRODUÇÃO',
             title: 'Produção Lançada' + (obra ? ' — ' + obra.nome : ''),
             subtitle: 'Evolução mês a mês e banco histórico de medições',
             base: obra,
@@ -803,7 +803,7 @@ class ProducaoLancadaView extends View
         let comps = (this.resumo && Array.isArray(this.resumo.competencias)) ? this.resumo.competencias : [];
 
         let resumoRows = [
-            ['LEANAPP CONTROLE — PRODUÇÃO LANÇADA (MONITORAMENTO MÊS A MÊS)'],
+            ['APP LEAN — MÓDULO CONTROLE · PRODUÇÃO LANÇADA (MONITORAMENTO MÊS A MÊS)'],
             ['Obra:', obraNome, '', 'Emitido em:', AppApi.formatDate(AppApi.todayIso())],
             [],
             ['Competência', 'Habitação Mês (R$)', 'Infra Mês (R$)', 'Total Mês (R$)', 'Acumulado (R$)', '% Acumulado', '% no Mês', 'Itens Lançados']

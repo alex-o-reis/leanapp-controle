@@ -100,6 +100,12 @@ class LeanAppSidebar
 
             let $toggle = $li.children('a.nav-link');
             let key = $toggle.attr('href') || 'submenu';
+            let iconClass = String($toggle.find('i.bi').first().attr('class') || '').trim();
+            if (!iconClass || iconClass.indexOf('leanapp-submenu-chevron') !== -1)
+            {
+                iconClass = String($toggle.attr('data-origin-icon') || 'bi bi-folder2');
+            }
+            $toggle.attr('data-origin-icon', iconClass);
             let labelText = $toggle.find('span').first().text().trim() || $toggle.text().trim();
 
             $li.addClass('leanapp-submenu-group');
@@ -129,17 +135,21 @@ class LeanAppSidebar
                 $subList.hide();
             }
 
-            // Monta conteúdo do botão pai via UI.* (zero HTML cru)
+            // Monta conteúdo do botão pai no padrão final App Lean (ícone + rótulo à esquerda, chevron à direita)
             let chevronClass = isOpen
                 ? 'bi-chevron-down leanapp-submenu-chevron'
                 : 'bi-chevron-right leanapp-submenu-chevron';
             let leftHtml = UI.div(
                 'd-flex align-items-center gap-2',
-                UI.icon(chevronClass) + UI.span('', AppApi.esc(labelText))
+                UI.element('i', { class: iconClass }) + UI.span('', AppApi.esc(labelText))
             );
-            let dotHtml = hasActiveChild ? UI.span('leanapp-submenu-dot') : '';
+            let rightHtml = UI.div(
+                'd-flex align-items-center gap-2',
+                (hasActiveChild ? UI.span('leanapp-submenu-dot') : '') +
+                UI.icon(chevronClass)
+            );
 
-            $toggle.empty().append(leftHtml + dotHtml);
+            $toggle.empty().append(leftHtml + rightHtml);
         });
     }
 }

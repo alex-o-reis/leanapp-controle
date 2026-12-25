@@ -59,7 +59,7 @@ class ProducaoView extends View
             return {
                 key: 'infra',
                 titulo: 'Infra',
-                tituloPagina: 'Produção — Infra',
+                tituloPagina: 'Módulo Controle — Infra',
                 icone: 'bi-signpost-split-fill',
                 tone: 'info',
                 hash: '#/producao/infra',
@@ -71,7 +71,7 @@ class ProducaoView extends View
             return {
                 key: 'habitacao',
                 titulo: 'Habitação',
-                tituloPagina: 'Produção — Habitação',
+                tituloPagina: 'Módulo Controle — Habitação',
                 icone: 'bi-house-door-fill',
                 tone: 'navy',
                 hash: '#/producao/habitacao',
@@ -82,7 +82,7 @@ class ProducaoView extends View
         return {
             key: 'todas',
             titulo: 'Consolidado',
-            tituloPagina: 'Produção Acumulada',
+            tituloPagina: 'Módulo Controle — Produção Acumulada',
             icone: 'bi-grid-1x2-fill',
             tone: 'primary',
             hash: '#/producao/todas',
@@ -205,14 +205,6 @@ class ProducaoView extends View
         );
 
         let headerActions =
-            UI.div('d-flex align-items-center gap-2',
-                UI.span('small fw-semibold text-muted d-none d-sm-inline', 'Obra:') +
-                r.nativeSelect('producao-obra-select', '', [{ value: '', text: 'Carregando obras...' }], false, 'form-select-sm producao-obra-select')
-            ) +
-            UI.div('d-flex align-items-center gap-1',
-                r.nativeSelect('producao-comp-select', '', [{ value: '', text: 'Base · Atual' }], false, 'form-select-sm w-auto producao-comp-select')
-            ) +
-            scopeSwitcher +
             UI.button(
                 'btn-toggle-privacidade',
                 UI.icon(privIcon, 'me-1') + UI.span('', privLabel, { id: 'label-toggle-privacidade' }),
@@ -222,7 +214,7 @@ class ProducaoView extends View
             UI.button(
                 'btn-abrir-importar-producao',
                 UI.icon('bi-file-earmark-arrow-up', 'me-1') + 'Importar',
-                'btn-primary btn-sm',
+                'btn-outline-primary btn-sm',
                 { title: 'Importar planilha de medição (.xlsx, .xls ou .csv) para esta obra' }
             ) +
             exportGroup +
@@ -230,17 +222,36 @@ class ProducaoView extends View
                 'btn-imprimir-producao',
                 UI.icon('bi-printer'),
                 'btn-outline-secondary btn-sm',
-                { title: 'Imprimir ou salvar PDF do relatório de Produção' }
+                { title: 'Imprimir ou salvar PDF do relatório do Módulo Controle' }
             ) +
             UI.button(
                 'btn-toggle-arvore-direita',
                 UI.icon('bi-layout-sidebar-inset-reverse', 'me-1') + UI.span('', 'Ocultar Árvore', { id: 'label-toggle-arvore' }),
-                'btn-outline-primary btn-sm',
+                'btn-outline-secondary btn-sm',
                 { title: 'Recolher ou expandir o painel da árvore à direita' }
+            ) +
+            UI.button(
+                'btn-ir-lancamento-producao',
+                UI.icon('bi-plus-lg', 'me-1') + 'Lançar Produção',
+                'btn-primary btn-sm',
+                { title: 'Abrir tela de Lançamento de Produção para esta obra' }
             );
+
+        let filtersHtml =
+            r.nativeSelect('producao-obra-select', '', [{ value: '', text: 'Carregando obras...' }], false, 'form-select-sm producao-obra-select') +
+            r.nativeSelect('producao-comp-select', '', [{ value: '', text: 'Base · Atual' }], false, 'form-select-sm w-auto producao-comp-select') +
+            scopeSwitcher;
+
+        let filterRight = UI.button(
+            'btn-ir-tarefas-producao',
+            UI.icon('bi-list-task', 'me-1') + 'Tarefas',
+            'btn-outline-secondary btn-sm',
+            { title: 'Rolar até a tabela Detalhamento das Tarefas' }
+        );
 
         let printHeaderSlot = UI.div('', '', { id: 'producao-print-header' });
         let header = r.pageHeader(meta.tituloPagina, meta.ajuda, headerActions);
+        let filterBar = r.filterBar(filtersHtml, filterRight);
         let kpiRow = UI.div('row g-3 mb-2', '', { id: 'producao-kpis' });
 
         let noticeStrip = UI.div(
@@ -400,7 +411,7 @@ class ProducaoView extends View
         let rootClass = 'leanapp-has-print-header' + (ProducaoView.ocultarValores ? ' producao-hide-values' : '');
         let rootHtml = UI.div(
             rootClass,
-            printHeaderSlot + header + kpiRow + noticeStrip + executiveRow + workspace + tasksSection + printFooterSlot + modalNo + modalImport,
+            printHeaderSlot + header + filterBar + kpiRow + noticeStrip + executiveRow + workspace + tasksSection + printFooterSlot + modalNo + modalImport,
             { id: 'producao-root' }
         );
 
@@ -454,6 +465,26 @@ class ProducaoView extends View
             if (window.location.hash !== alvo)
             {
                 window.location.hash = alvo;
+            }
+        });
+
+        // Atalho para abrir Lançamento de Produção mantendo a obra atual
+        jQuery(document).on('click.producaoView', '#btn-ir-lancamento-producao', function()
+        {
+            if (self.obraIdSelecionada)
+            {
+                ProducaoView.ultimaObraId = Number(self.obraIdSelecionada);
+            }
+            window.location.hash = '#/producao/lancamento';
+        });
+
+        // Atalho de rolagem suave até Detalhamento das Tarefas (esboço original)
+        jQuery(document).on('click.producaoView', '#btn-ir-tarefas-producao', function()
+        {
+            let el = document.getElementById('producao-tasks-container');
+            if (el && typeof el.scrollIntoView === 'function')
+            {
+                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
         });
 
@@ -1004,6 +1035,11 @@ class ProducaoView extends View
             }
 
             this.renderPrintChrome();
+            let obraAtual = this.getObraAtual();
+            if (obraAtual && obraAtual.base_codigo)
+            {
+                jQuery('#leanapp-topbar-base').text(obraAtual.base_codigo);
+            }
             this.renderKpis();
             this.renderAvancoFrentes();
             this.renderResumoMedicao();
@@ -1269,7 +1305,7 @@ class ProducaoView extends View
         let metricas = this.calcularMetricasEscopo();
 
         let headerHtml = AppApi.buildPrintHeader({
-            eyebrow: 'LEANAPP CONTROLE · RELATÓRIO DE PRODUÇÃO ACUMULADA',
+            eyebrow: 'APP LEAN · MÓDULO CONTROLE — PRODUÇÃO ACUMULADA',
             title: meta.tituloPagina + (obra ? ' — ' + obra.nome : ''),
             subtitle: 'Competência: ' + AppApi.formatCompetencia(comp, true),
             base: obra,
@@ -1307,22 +1343,22 @@ class ProducaoView extends View
             UI.div('col-6 col-xl-3', r.kpiCard({
                 label: 'Valor Medido Acumulado',
                 value: medidoVal,
-                icon: 'bi-cash-stack',
-                tone: 'info',
+                icon: 'bi-graph-up-arrow',
+                tone: 'warning',
                 subtitle: 'Produção medida até a data (' + meta.titulo + ')'
             })) +
             UI.div('col-6 col-xl-3', r.kpiCard({
                 label: 'Orçamento das Frentes',
                 value: orcadoVal,
-                icon: 'bi-briefcase',
+                icon: 'bi-award',
                 tone: 'navy',
                 subtitle: m.frentes + ' frente(s) · ' + m.folhas + ' atividade(s) finais'
             })) +
             UI.div('col-6 col-xl-3', r.kpiCard({
                 label: m.ponderado ? 'Parcela do Orçamento Medida' : 'Avanço Físico Médio',
                 value: pctVal,
-                icon: 'bi-check2-circle',
-                tone: pctTone,
+                icon: 'bi-clipboard-check',
+                tone: pctTone === 'warning' ? 'warning' : 'info',
                 subtitle: m.ponderado
                     ? ('Medição acumulada ÷ orçamento · ' + m.concluidas + '/' + m.folhas + ' concl.')
                     : (m.concluidas + ' / ' + m.folhas + ' atividades finalizadas')
@@ -1330,8 +1366,8 @@ class ProducaoView extends View
             UI.div('col-6 col-xl-3', r.kpiCard({
                 label: 'Produção no Mês',
                 value: mesVal,
-                icon: 'bi-calendar-check',
-                tone: 'warning',
+                icon: 'bi-calendar2-check',
+                tone: 'success',
                 subtitle: m.mes > 0
                     ? ('Competência ' + compCurta + (m.atrasadas > 0 ? ' · ' + m.atrasadas + ' atrasada(s)' : ''))
                     : ('Sem valor mensal informado · ' + compCurta)

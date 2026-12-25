@@ -4,7 +4,7 @@
  */
 const KoreConfig = {
     API_URL: 'http://localhost:8000/',
-    APP_NAME: 'LeanApp Controle',
+    APP_NAME: 'App Lean — Módulo Controle',
 
     ROUTES: [
         { url: '', controller: 'DashboardController' },
